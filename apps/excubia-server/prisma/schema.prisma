@@ -1,0 +1,366 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  SUPERVISOR
+  CONTROLLER
+  TECHNICIAN
+}
+
+enum LearningMode {
+  SHADOW       // Phase rodage silencieux : observe seulement
+  VALIDATION   // 7 jours apres SHADOW : alertes en attente validation tech
+  ACTIVE       // Mode normal : alertes + escalade
+}
+enum WakeMode {
+  NONE         // Pas de réveil en cours
+  PENDING      // Durée écoulée, fenêtre validation 15min en cours
+  DONE         // Réveillée, en stabilisation
+}
+enum WakeMethod {
+  ADMIN_DASHBOARD   // Admin a cliqué Réveiller depuis le dashboard
+  TECH_JETSON       // Tech a réveillé depuis le Jetson sur place
+  TECH_MOBILE       // Tech a réveillé depuis l'app mobile
+  AUTO_TIMEOUT      // Personne n'a répondu dans la fenêtre 15min
+  AUTO_ACTIVITY     // Réveil auto sur détection capteur (Phase 2)
+  ADMIN_EXTEND      // Admin a snoozé (+30min/+1h) — pas un vrai wake
+}
+enum SleepSource {
+  ADMIN_DASHBOARD   // Admin a activé sleep depuis le dashboard
+  TECH_JETSON       // Tech a activé sleep depuis le Jetson
+  TECH_MOBILE       // Tech a activé sleep depuis l'app mobile
+}
+
+enum MachineStatus {
+  RUNNING
+  IDLE
+  ERROR
+  OFF
+  MAINTENANCE
+  PLANNED_STOP
+}
+
+enum SensorType {
+  CURRENT
+  VIBRATION
+  TOWER
+  VISION
+  TEMPERATURE
+  FORCE
+  THERMAL_CAM
+  MOTION_CAM
+  HUMIDITY
+  PRESSURE
+  SPEED
+  SOUND
+  CUSTOM
+}
+
+enum FeedbackType {
+  TRUE_POSITIVE          // Vraie panne confirmée
+  FALSE_POSITIVE_SENSOR  // Faux positif - capteur défaillant
+  FALSE_POSITIVE_STOP    // Faux positif - arrêt non déclaré
+  FALSE_POSITIVE_ENV     // Faux positif - environnement (caillou, choc...)
+  FALSE_POSITIVE_OTHER   // Faux positif - autre
+  PREVENTIVE             // Maintenance préventive (pas vraiment une panne)
+}
+
+enum TicketStatus {
+  OPEN
+  ASSIGNED
+  IN_PROGRESS
+  RESOLVED
+  VERIFIED
+  CLOSED
+  REOPENED
+}
+
+enum TicketPriority {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum ReinforcementStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  NO_RESPONSE
+  ESCALATED
+}
+
+enum PlannedStopType {
+  SHIFT_CHANGE
+  BREAK
+  PREVENTIVE
+  PRODUCTION_CHANGE
+  CALIBRATION
+  WEEKEND
+  CUSTOM
+}
+
+model User {
+  id        String   @id @default(uuid())
+  name      String
+  email     String   @unique
+  phone     String?
+  password  String
+  role      Role     @default(TECHNICIAN)
+  zone      String?
+  skills    String[]
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  assignedTickets            Ticket[]                 @relation("AssignedTickets")
+  reinforcementsSent         ReinforcementRequest[]   @relation("RequestedBy")
+  reinforcementsReceived     ReinforcementRequest[]   @relation("RequestedTo")
+  escalationNotifications    EscalationNotification[]
+}
+
+model Machine {
+  id        String        @id @default(uuid())
+  name      String
+  type      String
+  brand     String
+  zone      String
+  line      String?
+  status    MachineStatus @default(OFF)
+  heartbeat       JetsonHeartbeat?
+  config    Json?
+  createdAt DateTime      @default(now())
+
+  // Shadow Mode (apprentissage initial)
+  learningMode      LearningMode @default(SHADOW)
+  learningStartedAt DateTime     @default(now())
+  learningDurationDays Int       @default(30)
+  shadowCyclesObserved Int       @default(0)
+  shadowEventsCount    Int       @default(0)
+
+  // Sleep Mode (maintenance lourde)
+  sleepMode             Boolean   @default(false)
+  sleepReason           String?
+  sleepStartedAt        DateTime?
+  sleepStartedBy        String?                  // userId qui a activé sleep
+  sleepStartedFrom      SleepSource? @default(ADMIN_DASHBOARD)
+  sleepDurationMinutes  Int       @default(0)   // 0 = manuel sans durée
+  sleepExpectedEndAt    DateTime?                // null si manuel
+  sleepAutoWake         Boolean   @default(true) // wake auto si activité
+  // Wake Mode (validation collaborative après expiration)
+  wakeMode              WakeMode  @default(NONE)
+  wakePendingSince      DateTime?                // début fenêtre WAKE_PENDING
+  sleepWokeAt           DateTime?                // dernière sortie de sommeil
+  wakeMethod            WakeMethod?              // qui a réveillé
+  wakeBy                String?                  // userId qui a réveillé
+  events       Event[]
+  tickets      Ticket[]
+  plannedStops PlannedStop[]
+}
+
+model Event {
+  id         String     @id @default(uuid())
+  machineId  String
+  sensorType SensorType
+  data       Json
+  state      String
+  priority   Int        @default(0)
+  imageUrl   String?
+  createdAt  DateTime   @default(now())
+  machine Machine @relation(fields: [machineId], references: [id])
+  ticket  Ticket?
+}
+
+model Ticket {
+  id           String         @id @default(uuid())
+  machineId    String
+  eventId      String?        @unique
+  status       TicketStatus   @default(OPEN)
+  priority     TicketPriority @default(MEDIUM)
+  description  String?
+  errorCode    String?
+  userId       String?
+  report       String?
+  reportImages String[]
+  reportAudio  String?
+  actionTaken  String?
+  partsUsed    String[]
+  resolvedAt   DateTime?
+  verifiedAt   DateTime?
+  closedAt     DateTime?
+  reopenedAt   DateTime?
+  reopenReason String?
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+  verificationStatus  String?
+  verificationDetails Json?
+  observationEndAt    DateTime?
+  inconsistencyDetected Boolean @default(false)
+  inconsistencyDetails  String?
+  sensorSnapshot        Json?
+
+  // Feedback Loop - Apprentissage continu
+  feedbackType        FeedbackType?
+  feedbackSubcategory String?       // ex: "roulement", "moteur", "applicateur"
+  feedbackComment     String?       // commentaire libre du tech
+  feedbackBy          String?       // userId du tech qui a fermé
+  feedbackAt          DateTime?
+
+  
+  machine      Machine                @relation(fields: [machineId], references: [id])
+  event        Event?                 @relation(fields: [eventId], references: [id])
+  assignedTo   User?                  @relation("AssignedTickets", fields: [userId], references: [id])
+  escalations  EscalationNotification[]
+  reinforcements ReinforcementRequest[]
+  downtimeAlerts DowntimeAlert[]
+  
+  
+
+}
+
+model EscalationRule {
+  id          String          @id @default(uuid())
+  name        String
+  zone        String?
+  machineType String?
+  brand       String?
+  priority    TicketPriority?
+  isDefault   Boolean         @default(false)
+  isActive    Boolean         @default(true)
+  createdAt   DateTime        @default(now())
+  levels EscalationLevel[]
+}
+
+model EscalationLevel {
+  id           String   @id @default(uuid())
+  ruleId       String
+  name         String
+  level        Int
+  delayMinutes Int
+  channels     String[]
+  createdAt    DateTime @default(now())
+  rule   EscalationRule          @relation(fields: [ruleId], references: [id])
+  users  EscalationLevelUser[]
+  notifications EscalationNotification[]
+}
+
+model EscalationLevelUser {
+  id      String @id @default(uuid())
+  levelId String
+  userId  String
+  level EscalationLevel @relation(fields: [levelId], references: [id])
+}
+
+model EscalationNotification {
+  id          String    @id @default(uuid())
+  ticketId    String
+  levelId     String
+  userId      String
+  channel     String
+  sentAt      DateTime  @default(now())
+  respondedAt DateTime?
+  responded   Boolean   @default(false)
+  ticket Ticket          @relation(fields: [ticketId], references: [id])
+  level  EscalationLevel @relation(fields: [levelId], references: [id])
+  user   User            @relation(fields: [userId], references: [id])
+}
+
+model DowntimeAlert {
+  id          String   @id @default(uuid())
+  ticketId    String
+  minutesDown Int
+  notifiedTo  String[]
+  message     String
+  isPlanned   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  ticket Ticket @relation(fields: [ticketId], references: [id])
+}
+
+model DowntimeThreshold {
+  id          String          @id @default(uuid())
+  minutes     Int
+  notifyRoles Role[]
+  notifyUsers String[]
+  channels    String[]
+  machineType String?
+  priority    TicketPriority?
+  isActive    Boolean         @default(true)
+  createdAt   DateTime        @default(now())
+}
+
+model ReinforcementRequest {
+  id             String              @id @default(uuid())
+  ticketId       String
+  requestedById  String
+  requestedToId  String
+  message        String?
+  audioUrl       String?
+  status         ReinforcementStatus @default(PENDING)
+  respondedAt    DateTime?
+  timeoutMinutes Int                 @default(10)
+  createdAt      DateTime            @default(now())
+  ticket      Ticket @relation(fields: [ticketId], references: [id])
+  requestedBy User   @relation("RequestedBy", fields: [requestedById], references: [id])
+  requestedTo User   @relation("RequestedTo", fields: [requestedToId], references: [id])
+}
+
+model PlannedStop {
+  id          String          @id @default(uuid())
+  machineId   String
+  type        PlannedStopType
+  description String?
+  startAt     DateTime
+  endAt       DateTime
+  isRecurring Boolean         @default(false)
+  recurrence  String?
+  createdBy   String
+  createdAt   DateTime        @default(now())
+  machine Machine @relation(fields: [machineId], references: [id])
+}
+
+model KnowledgeBase {
+  id              String   @id @default(uuid())
+  errorCode       String
+  machineType     String?
+  brand           String?
+  title           String
+  symptoms        String[]
+  causes          String[]
+  solutions       String[]
+  steps           Json?
+  avgRepairTime   Int?
+  occurrences     Int      @default(1)
+  partsNeeded     String[]
+  skillRequired   String?
+  validatedBy     String?  // Nom de l'admin qui a validé
+  lastValidatedAt DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
+model JetsonHeartbeat {
+  id                 String   @id @default(uuid())
+  machineId          String   @unique
+  machine            Machine  @relation(fields: [machineId], references: [id], onDelete: Cascade)
+  uptimeSeconds      Int      @default(0)
+  cpuTempC           Float?
+  cpuPercent         Float?
+  memoryPercent      Float?
+  camerasConfigured  Int      @default(0)
+  ocrActive          Boolean  @default(false)
+  status             String   @default("online")
+  lastSeenAt         DateTime @default(now())
+  createdAt          DateTime @default(now())
+}
+model Setting {
+  key       String   @id
+  value     String
+  type      String   @default("string")  // string | int | bool | json
+  category  String?                       // ex: "wake", "notifications", "ui"
+  updatedAt DateTime @updatedAt
+  updatedBy String?
+}

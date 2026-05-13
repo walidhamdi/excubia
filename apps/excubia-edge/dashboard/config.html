@@ -1,0 +1,838 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Excubia Jetson — Configuration</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; min-height: 100vh; background: linear-gradient(135deg, #050a12 0%, #0a1628 50%, #050a12 100%); color: #cbd5e1; font-family: system-ui, sans-serif; overflow-x: hidden; }
+
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+  @keyframes glow { 0%, 100% { box-shadow: 0 0 15px rgba(0,229,255,0.2); } 50% { box-shadow: 0 0 30px rgba(0,229,255,0.4); } }
+  @keyframes scan { 0% { transform: translateX(-100%); } 100% { transform: translateX(100%); } }
+
+  .container { max-width: 1400px; margin: 0 auto; padding: 20px; }
+
+  /* HEADER */
+  .header {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 16px 24px; margin-bottom: 24px;
+    background: rgba(12, 19, 34, 0.7); backdrop-filter: blur(12px);
+    border-radius: 14px; border: 1px solid rgba(0, 229, 255, 0.1);
+  }
+  .logo { display: flex; align-items: center; gap: 14px; }
+  .logo-icon { font-size: 28px; }
+  .logo-text { font-size: 22px; font-weight: 800; letter-spacing: 3px; color: #00e5ff; }
+  .logo-sub { font-size: 10px; color: #4a5e80; letter-spacing: 2px; }
+  .header-info { display: flex; gap: 12px; align-items: center; }
+  .badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 20px; font-size: 11px; font-weight: 600; }
+  .badge.ok { background: rgba(16,185,129,0.15); color: #10b981; border: 1px solid rgba(16,185,129,0.3); }
+  .badge.err { background: rgba(239,68,68,0.15); color: #ef4444; border: 1px solid rgba(239,68,68,0.3); }
+  .badge.warn { background: rgba(245,158,11,0.15); color: #f59e0b; border: 1px solid rgba(245,158,11,0.3); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; animation: pulse 2s infinite; }
+
+  /* TABS */
+  .tabs { display: flex; gap: 8px; margin-bottom: 20px; overflow-x: auto; }
+  .tab {
+    padding: 10px 18px; background: rgba(12,19,34,0.5); backdrop-filter: blur(10px);
+    border: 1px solid rgba(0,229,255,0.08); border-radius: 10px;
+    color: #4a5e80; font-size: 13px; font-weight: 600; cursor: pointer;
+    white-space: nowrap; transition: all 0.2s;
+  }
+  .tab:hover { border-color: rgba(0,229,255,0.3); color: #cbd5e1; }
+  .tab.active { background: rgba(0,229,255,0.15); border-color: #00e5ff; color: #00e5ff; }
+
+  /* CARDS */
+  .grid { display: grid; gap: 20px; }
+  .grid-2 { grid-template-columns: 1fr 1fr; }
+  .grid-3 { grid-template-columns: repeat(3, 1fr); }
+  @media (max-width: 768px) {
+    .grid-2, .grid-3 { grid-template-columns: 1fr; }
+  }
+
+  .card {
+    background: rgba(12, 19, 34, 0.6); backdrop-filter: blur(12px);
+    border: 1px solid rgba(0, 229, 255, 0.08);
+    border-radius: 14px; padding: 20px;
+    animation: fadeIn 0.4s;
+  }
+  .card h2 { color: #fff; font-size: 15px; font-weight: 700; margin-bottom: 14px; display: flex; align-items: center; gap: 8px; }
+  .card h3 { color: #cbd5e1; font-size: 13px; font-weight: 600; margin-bottom: 10px; }
+
+  /* FORMS */
+  label { display: block; font-size: 11px; color: #4a5e80; margin-bottom: 4px; font-weight: 600; letter-spacing: 1px; text-transform: uppercase; }
+  input, select {
+    width: 100%; padding: 10px 14px;
+    background: rgba(19, 29, 51, 0.8); border: 1px solid rgba(28, 46, 80, 0.8);
+    border-radius: 8px; color: #f1f5f9; font-size: 13px;
+    font-family: inherit; outline: none; transition: all 0.2s;
+  }
+  input:focus, select:focus { border-color: #00e5ff; box-shadow: 0 0 0 3px rgba(0, 229, 255, 0.1); }
+  .field { margin-bottom: 14px; }
+  .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+
+  /* BUTTONS */
+  .btn {
+    padding: 10px 18px; border: none; border-radius: 8px;
+    font-size: 13px; font-weight: 700; cursor: pointer; font-family: inherit;
+    transition: all 0.2s; display: inline-flex; align-items: center; gap: 6px;
+  }
+  .btn-primary { background: linear-gradient(135deg, #00e5ff, #0891b2); color: #000; }
+  .btn-primary:hover { animation: glow 1s infinite; }
+  .btn-success { background: #10b981; color: #fff; }
+  .btn-danger { background: #ef4444; color: #fff; }
+  .btn-outline { background: transparent; border: 1px solid #1c2e50; color: #cbd5e1; }
+  .btn-outline:hover { border-color: #00e5ff; color: #00e5ff; }
+  .btn-block { width: 100%; justify-content: center; }
+
+  /* SENSOR DETECTED */
+  .sensor-item {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 12px 14px; background: rgba(19, 29, 51, 0.4);
+    border: 1px solid rgba(28, 46, 80, 0.6); border-radius: 10px;
+    margin-bottom: 8px; transition: all 0.2s;
+  }
+  .sensor-item:hover { border-color: rgba(0, 229, 255, 0.3); }
+  .sensor-item.active { border-color: rgba(16, 185, 129, 0.4); background: rgba(16, 185, 129, 0.05); }
+  .sensor-meta { flex: 1; }
+  .sensor-name { color: #fff; font-size: 13px; font-weight: 600; margin-bottom: 2px; }
+  .sensor-detail { color: #4a5e80; font-size: 10px; }
+  .sensor-value { text-align: right; }
+  .sensor-value-big { color: #00e5ff; font-size: 18px; font-weight: 700; }
+  .sensor-value-unit { color: #4a5e80; font-size: 10px; }
+
+  /* SCAN ANIMATION */
+  .scanning { position: relative; overflow: hidden; }
+  .scanning::after {
+    content: ''; position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+    background: linear-gradient(90deg, transparent, rgba(0,229,255,0.2), transparent);
+    animation: scan 1.5s infinite;
+  }
+
+  /* INFO BOX */
+  .info-box {
+    padding: 12px 14px; border-radius: 10px; font-size: 12px;
+    margin-bottom: 14px; display: flex; align-items: flex-start; gap: 10px;
+  }
+  .info-box.blue { background: rgba(0,229,255,0.08); border: 1px solid rgba(0,229,255,0.2); color: #7dd3fc; }
+  .info-box.green { background: rgba(16,185,129,0.08); border: 1px solid rgba(16,185,129,0.2); color: #6ee7b7; }
+  .info-box.amber { background: rgba(245,158,11,0.08); border: 1px solid rgba(245,158,11,0.2); color: #fcd34d; }
+
+  /* LOG CONSOLE */
+  .console {
+    background: #000; border-radius: 10px; padding: 12px;
+    font-family: monospace; font-size: 11px; max-height: 300px; overflow-y: auto;
+    border: 1px solid rgba(0, 229, 255, 0.1);
+  }
+  .log-line { padding: 2px 0; }
+  .log-info { color: #7dd3fc; }
+  .log-ok { color: #10b981; }
+  .log-warn { color: #f59e0b; }
+  .log-err { color: #ef4444; }
+
+  /* FOOTER */
+  .footer {
+    text-align: center; padding: 20px; color: #4a5e80; font-size: 11px; letter-spacing: 2px;
+  }
+
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <!-- HEADER -->
+  <div class="header">
+    <div class="logo">
+      <div class="logo-icon">🛡️</div>
+      <div>
+        <div class="logo-text">EXCUBIA</div>
+        <div class="logo-sub">JETSON CONFIGURATION</div>
+      </div>
+    </div>
+    <div class="header-info">
+      <span class="badge ok"><span class="dot"></span>IP <strong id="jetsonIp">—</strong></span>
+      <span id="mqttBadge" class="badge warn"><span class="dot"></span>MQTT</span>
+      <span id="serverBadge" class="badge warn"><span class="dot"></span>SERVEUR</span>
+      <span id="regBadge" class="badge warn"><span class="dot"></span>NON ENREGISTRÉ</span>
+    </div>
+  </div>
+
+  <!-- TABS -->
+  <div class="tabs">
+    <div class="tab active" data-tab="machine">🏭 Machine</div>
+    <div class="tab" data-tab="sensors">📡 Capteurs</div>
+    <div class="tab" data-tab="cameras">📷 Caméras</div>
+    <div class="tab" data-tab="network">🌐 Réseau</div>
+    <div class="tab" data-tab="system">⚙️ Système</div>
+    <div class="tab" data-tab="logs">📋 Logs</div>
+  </div>
+
+  <!-- TAB MACHINE -->
+  <div id="tab-machine" class="tab-content">
+    <div class="grid grid-2">
+      <div class="card">
+        <h2>🏭 Identité de la machine</h2>
+        <div class="field">
+          <label>Nom de la machine *</label>
+          <input id="f-name" placeholder="KOMAX Kappa 320 - L3">
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label>Zone *</label>
+            <input id="f-zone" placeholder="Zone A">
+          </div>
+          <div class="field">
+            <label>Ligne</label>
+            <input id="f-line" placeholder="Ligne 3">
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label>Marque *</label>
+            <input id="f-brand" placeholder="KOMAX">
+          </div>
+          <div class="field">
+            <label>Type *</label>
+            <input id="f-type" placeholder="Cut & Strip">
+          </div>
+        </div>
+        <button class="btn btn-primary btn-block" onclick="saveMachine()">💾 Enregistrer la machine</button>
+      </div>
+
+      <div class="card">
+        <h2>✅ Enregistrement sur le serveur</h2>
+        <div class="info-box blue">
+          ℹ️ Cette machine sera enregistrée sur le serveur Excubia. Elle apparaîtra dans le dashboard admin.
+        </div>
+        <div class="field">
+          <label>Machine ID (auto)</label>
+          <input id="f-machineId" readonly placeholder="Pas encore enregistré">
+        </div>
+        <div class="field">
+          <label>Dernière mise à jour</label>
+          <input id="f-lastSync" readonly>
+        </div>
+        <button class="btn btn-success btn-block" onclick="registerMachine()">📡 Enregistrer / Synchroniser</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB CAPTEURS -->
+  <div id="tab-sensors" class="tab-content hidden">
+    <div class="info-box blue">
+      🔍 Excubia détecte automatiquement les capteurs branchés sur le Jetson via I2C, UART, GPIO et USB.
+      Cliquez sur "Scanner le hardware" pour détecter vos capteurs.
+    </div>
+
+    <div class="grid grid-2">
+      <div class="card">
+        <h2>⚡ Courant (PZEM-004T + CT clamps)</h2>
+        <div id="sensorCurrent" class="sensor-list">
+          <div class="sensor-item">
+            <div class="sensor-meta">
+              <div class="sensor-name">En attente de détection...</div>
+              <div class="sensor-detail">Cliquez sur "Scanner" pour détecter</div>
+            </div>
+          </div>
+        </div>
+        <button class="btn btn-outline btn-block" onclick="addSensor('current')">➕ Ajouter un CT / PZEM</button>
+      </div>
+
+      <div class="card">
+        <h2>📳 Vibration (ADXL345 I2C)</h2>
+        <div id="sensorVibration" class="sensor-list">
+          <div class="sensor-item">
+            <div class="sensor-meta">
+              <div class="sensor-name">En attente de détection...</div>
+              <div class="sensor-detail">ADXL345 sur I2C 0x53 ou 0x1D</div>
+            </div>
+          </div>
+        </div>
+        <button class="btn btn-outline btn-block" onclick="addSensor('vibration')">➕ Ajouter un accéléromètre</button>
+      </div>
+
+      <div class="card">
+        <h2>🌡️ Température</h2>
+        <div id="sensorTemp" class="sensor-list">
+          <div class="sensor-item">
+            <div class="sensor-meta">
+              <div class="sensor-name">En attente de détection...</div>
+              <div class="sensor-detail">DS18B20 (1-Wire) ou MLX90640 (I2C)</div>
+            </div>
+          </div>
+        </div>
+        <button class="btn btn-outline btn-block" onclick="addSensor('temperature')">➕ Ajouter une sonde</button>
+      </div>
+
+      <div class="card">
+        <h2>🚦 Tour lumineuse (GPIO)</h2>
+        <div id="sensorTower" class="sensor-list">
+          <div class="sensor-item active">
+            <div class="sensor-meta">
+              <div class="sensor-name">Tour lumineuse (optocoupleurs PC817)</div>
+              <div class="sensor-detail">GPIO 18 (rouge), 23 (orange), 24 (vert)</div>
+            </div>
+            <div class="sensor-value">
+              <div class="sensor-value-big" id="towerStatus">🟢</div>
+              <div class="sensor-value-unit">Live</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top: 20px;">
+      <h2>🔍 Scanner le hardware</h2>
+      <div class="info-box amber">
+        ⚠️ Le scan va détecter tous les capteurs branchés. Assurez-vous que la machine est alimentée.
+      </div>
+      <button class="btn btn-primary btn-block" onclick="scanHardware()">🔍 Scanner les capteurs (10s)</button>
+    </div>
+  </div>
+
+  <!-- TAB CAMERAS -->
+  <div id="tab-cameras" class="tab-content hidden">
+    <div class="info-box blue">
+      ℹ️ Assignez chaque caméra USB détectée à un rôle. Le rôle détermine comment la caméra sera utilisée (OCR écran, surveillance intérieur, thermique).
+    </div>
+
+    <div class="grid grid-2">
+      <div class="card">
+        <h2>📷 Caméras physiques détectées</h2>
+        <div id="detectedCameras"></div>
+        <button class="btn btn-primary btn-block" onclick="scanCameras()" style="margin-top: 12px;">🔍 Re-scanner</button>
+      </div>
+
+      <div class="card">
+        <h2>🎯 Slots par rôle</h2>
+        <div id="cameraSlots"></div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top: 20px;">
+      <h2>🎬 Aperçu en direct</h2>
+      <div id="cameraPreviews" style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px;"></div>
+    </div>
+  </div>
+
+  <!-- TAB RESEAU -->
+  <div id="tab-network" class="tab-content hidden">
+    <div class="grid grid-2">
+      <div class="card">
+        <h2>🌐 Serveur Excubia</h2>
+        <div class="field">
+          <label>IP du serveur *</label>
+          <input id="f-server" placeholder="192.168.10.12">
+        </div>
+        <div class="field">
+          <label>Port MQTT</label>
+          <input id="f-mqttPort" value="1883">
+        </div>
+        <button class="btn btn-outline btn-block" onclick="testConnection()">🔌 Tester la connexion</button>
+        <div id="testResult" style="margin-top: 10px;"></div>
+      </div>
+
+      <div class="card">
+        <h2>📡 État réseau</h2>
+        <div class="sensor-item">
+          <div class="sensor-meta">
+            <div class="sensor-name">Jetson IP (Ethernet)</div>
+            <div class="sensor-detail" id="netEthIp">—</div>
+          </div>
+        </div>
+        <div class="sensor-item">
+          <div class="sensor-meta">
+            <div class="sensor-name">MQTT local</div>
+            <div class="sensor-detail" id="netMqtt">port 1883</div>
+          </div>
+          <span id="netMqttBadge" class="badge warn">—</span>
+        </div>
+        <div class="sensor-item">
+          <div class="sensor-meta">
+            <div class="sensor-name">API Serveur</div>
+            <div class="sensor-detail" id="netApi">—</div>
+          </div>
+          <span id="netApiBadge" class="badge warn">—</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB SYSTEME -->
+  <div id="tab-system" class="tab-content hidden">
+    <div class="grid grid-3">
+      <div class="card">
+        <h2>💻 Jetson</h2>
+        <div class="sensor-item">
+          <div class="sensor-meta">
+            <div class="sensor-name">CPU</div>
+            <div class="sensor-detail">Utilisation</div>
+          </div>
+          <div class="sensor-value-big" id="cpuUsage">—%</div>
+        </div>
+        <div class="sensor-item">
+          <div class="sensor-meta">
+            <div class="sensor-name">RAM</div>
+            <div class="sensor-detail">Mémoire</div>
+          </div>
+          <div class="sensor-value-big" id="ramUsage">—%</div>
+        </div>
+        <div class="sensor-item">
+          <div class="sensor-meta">
+            <div class="sensor-name">Température</div>
+            <div class="sensor-detail">CPU Core</div>
+          </div>
+          <div class="sensor-value-big" id="cpuTemp">—°C</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>📊 Statistiques</h2>
+        <div class="sensor-item">
+          <div class="sensor-meta">
+            <div class="sensor-name">Uptime</div>
+            <div class="sensor-detail">Temps depuis démarrage</div>
+          </div>
+          <div class="sensor-value-big" id="uptime">—</div>
+        </div>
+        <div class="sensor-item">
+          <div class="sensor-meta">
+            <div class="sensor-name">Messages MQTT</div>
+            <div class="sensor-detail">Depuis démarrage</div>
+          </div>
+          <div class="sensor-value-big" id="msgCount">0</div>
+        </div>
+        <div class="sensor-item">
+          <div class="sensor-meta">
+            <div class="sensor-name">Tickets générés</div>
+            <div class="sensor-detail">Total</div>
+          </div>
+          <div class="sensor-value-big" id="ticketCount">0</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>🔗 Accès rapide</h2>
+        <a href="/display" target="_blank" class="btn btn-primary btn-block" style="margin-bottom: 8px;">🖥️ Ouvrir le Display</a>
+        <button class="btn btn-outline btn-block" style="margin-bottom: 8px;" onclick="restart()">🔄 Redémarrer les services</button>
+        <button class="btn btn-danger btn-block" onclick="factoryReset()">⚠️ Reset usine</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB LOGS -->
+  <div id="tab-logs" class="tab-content hidden">
+    <div class="card">
+      <h2>📋 Logs en direct</h2>
+      <div id="logConsole" class="console">
+        <div class="log-line log-info">[SYSTEM] Console initialisée</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="footer">
+    POWERED BY FIXTRONIX — EXCUBIA FACTORY AI SUPERVISOR
+  </div>
+</div>
+
+<script>
+// ============================================
+// STATE
+// ============================================
+let currentTab = 'machine';
+let config = {};
+
+// ============================================
+// TAB SWITCHING
+// ============================================
+document.querySelectorAll('.tab').forEach(tab => {
+  tab.addEventListener('click', () => {
+    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+    document.querySelectorAll('.tab-content').forEach(c => c.classList.add('hidden'));
+    tab.classList.add('active');
+    const tabId = tab.dataset.tab;
+    document.getElementById('tab-' + tabId).classList.remove('hidden');
+    currentTab = tabId;
+    if (tabId === 'sensors') scanHardware();
+    if (tabId === 'cameras') scanCameras();
+    if (tabId === 'network') refreshNetwork();
+    if (tabId === 'system') refreshSystem();
+    if (tabId === 'logs') refreshLogs();
+  });
+});
+
+// ============================================
+// LOGS
+// ============================================
+function log(msg, level = 'info') {
+  const console = document.getElementById('logConsole');
+  const line = document.createElement('div');
+  line.className = 'log-line log-' + level;
+  const time = new Date().toLocaleTimeString();
+  line.textContent = `[${time}] ${msg}`;
+  console.appendChild(line);
+  console.scrollTop = console.scrollHeight;
+}
+
+// ============================================
+// LOAD CONFIG
+// ============================================
+async function loadConfig() {
+  try {
+    const r = await fetch('/api/config');
+    config = await r.json();
+    document.getElementById('f-name').value = config.name || '';
+    document.getElementById('f-zone').value = config.zone || '';
+    document.getElementById('f-line').value = config.line || '';
+    document.getElementById('f-brand').value = config.brand || '';
+    document.getElementById('f-type').value = config.type || '';
+    document.getElementById('f-server').value = config.server || '';
+    document.getElementById('f-mqttPort').value = config.mqtt_port || 1883;
+    document.getElementById('f-machineId').value = config.machine_id || '';
+    document.getElementById('f-lastSync').value = config.registeredAt || 'Jamais';
+
+    if (config.registered) {
+      const badge = document.getElementById('regBadge');
+      badge.className = 'badge ok';
+      badge.innerHTML = '<span class="dot"></span>ENREGISTRÉ';
+    }
+
+    document.getElementById('jetsonIp').textContent = config.jetsonIp || 'unknown';
+    log('Configuration chargée', 'ok');
+  } catch (e) {
+    log('Erreur chargement config: ' + e.message, 'err');
+  }
+}
+
+async function saveMachine() {
+  const data = {
+    name: document.getElementById('f-name').value,
+    zone: document.getElementById('f-zone').value,
+    line: document.getElementById('f-line').value,
+    brand: document.getElementById('f-brand').value,
+    type: document.getElementById('f-type').value,
+    server: document.getElementById('f-server').value || config.server,
+    mqtt_port: parseInt(document.getElementById('f-mqttPort').value) || 1883,
+  };
+  try {
+    await fetch('/api/config', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(data)
+    });
+    log('Configuration machine sauvegardée', 'ok');
+    alert('✅ Configuration sauvegardée localement');
+  } catch (e) {
+    log('Erreur sauvegarde: ' + e.message, 'err');
+  }
+}
+
+async function registerMachine() {
+  log('Enregistrement sur le serveur...', 'info');
+  try {
+    const data = {
+      name: document.getElementById('f-name').value,
+      zone: document.getElementById('f-zone').value,
+      line: document.getElementById('f-line').value,
+      brand: document.getElementById('f-brand').value,
+      type: document.getElementById('f-type').value,
+      server: document.getElementById('f-server').value,
+      mqtt_port: parseInt(document.getElementById('f-mqttPort').value) || 1883,
+      sensors: ['current', 'vibration', 'tower', 'vision'],
+    };
+    const r = await fetch('/api/register', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(data)
+    });
+    const result = await r.json();
+    if (result.machine_id) {
+      log('Enregistré avec ID: ' + result.machine_id, 'ok');
+      alert('✅ Machine enregistrée!\nID: ' + result.machine_id);
+      location.reload();
+    } else {
+      log('Échec enregistrement: ' + (result.error || 'inconnue'), 'err');
+      alert('❌ ' + (result.error || 'Erreur inconnue'));
+    }
+  } catch (e) {
+    log('Erreur: ' + e.message, 'err');
+    alert('❌ Erreur de connexion');
+  }
+}
+
+async function scanHardware() {
+  log('🔍 Scan hardware en cours...', 'info');
+  document.querySelectorAll('.sensor-list').forEach(l => l.classList.add('scanning'));
+
+  try {
+    const r = await fetch('/api/scan/hardware');
+    const data = await r.json();
+
+    // Courant
+    const currentHtml = (data.current || []).map(s => `
+      <div class="sensor-item active">
+        <div class="sensor-meta">
+          <div class="sensor-name">${s.name}</div>
+          <div class="sensor-detail">${s.detail}</div>
+        </div>
+        <div class="sensor-value">
+          <div class="sensor-value-big">${s.value || '—'}</div>
+          <div class="sensor-value-unit">${s.unit || ''}</div>
+        </div>
+      </div>
+    `).join('') || '<div class="sensor-item"><div class="sensor-meta"><div class="sensor-name">Aucun capteur détecté</div><div class="sensor-detail">Branchez un PZEM-004T ou ADS1115</div></div></div>';
+    document.getElementById('sensorCurrent').innerHTML = currentHtml;
+
+    // Vibration
+    const vibHtml = (data.vibration || []).map(s => `
+      <div class="sensor-item active">
+        <div class="sensor-meta">
+          <div class="sensor-name">${s.name}</div>
+          <div class="sensor-detail">${s.detail}</div>
+        </div>
+        <div class="sensor-value">
+          <div class="sensor-value-big">${s.value || '—'}</div>
+          <div class="sensor-value-unit">${s.unit || ''}</div>
+        </div>
+      </div>
+    `).join('') || '<div class="sensor-item"><div class="sensor-meta"><div class="sensor-name">Aucun accéléromètre</div><div class="sensor-detail">Branchez un ADXL345 en I2C</div></div></div>';
+    document.getElementById('sensorVibration').innerHTML = vibHtml;
+
+    // Temp
+    const tempHtml = (data.temperature || []).map(s => `
+      <div class="sensor-item active">
+        <div class="sensor-meta">
+          <div class="sensor-name">${s.name}</div>
+          <div class="sensor-detail">${s.detail}</div>
+        </div>
+        <div class="sensor-value">
+          <div class="sensor-value-big">${s.value || '—'}</div>
+          <div class="sensor-value-unit">${s.unit || '°C'}</div>
+        </div>
+      </div>
+    `).join('') || '<div class="sensor-item"><div class="sensor-meta"><div class="sensor-name">Aucune sonde température</div><div class="sensor-detail">Branchez un DS18B20 ou MLX90640</div></div></div>';
+    document.getElementById('sensorTemp').innerHTML = tempHtml;
+
+    log(`Scan terminé: ${data.total || 0} capteurs détectés`, 'ok');
+  } catch (e) {
+    log('Erreur scan: ' + e.message, 'err');
+  } finally {
+    document.querySelectorAll('.sensor-list').forEach(l => l.classList.remove('scanning'));
+  }
+}
+
+async function scanCameras() {
+  log('📷 Scan caméras...', 'info');
+  try {
+    const r = await fetch('/api/cameras');
+    const data = await r.json();
+
+    // Liste des caméras physiques détectées
+    const detected = data.cameras.filter(c => c.device !== null && c.status === 'detected');
+    const allCams = data.cameras;
+
+    // Affichage "caméras détectées"
+    const detectedHtml = detected.length === 0
+      ? '<div class="info-box amber">⚠️ Aucune caméra détectée. Branchez une webcam USB.</div>'
+      : detected.map(c => `
+        <div class="sensor-item active" style="flex-direction: column; align-items: stretch;">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+            <div class="sensor-meta">
+              <div class="sensor-name">📹 ${c.name || 'USB Webcam'}</div>
+              <div class="sensor-detail">/dev/video${c.device} • ${c.role !== 'unassigned' ? 'Assignée: ' + c.role : 'Non assignée'}</div>
+            </div>
+            <span class="badge ok">DETECTED</span>
+          </div>
+          <div style="display: flex; gap: 6px;">
+            <select id="role_${c.device}" style="flex: 1; padding: 6px 10px; background: rgba(19,29,51,0.8); border: 1px solid rgba(28,46,80,0.8); border-radius: 6px; color: #f1f5f9; font-size: 12px;">
+              <option value="none" ${c.role === 'unassigned' ? 'selected' : ''}>— Non assignée —</option>
+              <option value="screen" ${c.role === 'screen' ? 'selected' : ''}>📷 Écran HMI (OCR code erreur)</option>
+              <option value="inside" ${c.role === 'inside' ? 'selected' : ''}>🔍 Intérieur machine (cycle mécanique)</option>
+              <option value="thermal" ${c.role === 'thermal' ? 'selected' : ''}>🔥 Thermique (point chaud)</option>
+              <option value="global" ${c.role === 'global' ? 'selected' : ''}>🌐 Vue globale (opérateur / capot)</option>
+            </select>
+            <button class="btn btn-primary" onclick="assignCamera(${c.device})" style="padding: 6px 12px; font-size: 12px;">💾 Assigner</button>
+          </div>
+        </div>
+      `).join('');
+    document.getElementById('detectedCameras').innerHTML = detectedHtml;
+
+    // Slots par rôle
+    const slotsHtml = allCams.filter(c => c.role !== 'unassigned').map(c => `
+      <div class="sensor-item ${c.status === 'detected' ? 'active' : ''}">
+        <div class="sensor-meta">
+          <div class="sensor-name">${c.role === 'screen' ? '📷' : c.role === 'inside' ? '🔍' : c.role === 'thermal' ? '🔥' : '🌐'} ${c.label}</div>
+          <div class="sensor-detail">${c.device !== null ? `Device: /dev/video${c.device}` : 'Non assignée'}</div>
+        </div>
+        <span class="badge ${c.status === 'detected' ? 'ok' : 'warn'}">${c.status === 'detected' ? '✓ Active' : '— Vide'}</span>
+      </div>
+    `).join('');
+    document.getElementById('cameraSlots').innerHTML = slotsHtml;
+
+    // Aperçus live des caméras actives
+    // Ordre fixe : screen, inside, thermal, global
+    const roleOrder = ['screen', 'inside', 'thermal', 'global']
+    const previewCams = allCams
+      .filter(c => c.status === 'detected' && roleOrder.includes(c.role))
+      .sort((a, b) => roleOrder.indexOf(a.role) - roleOrder.indexOf(b.role))
+
+    const previewsHtml = previewCams.map(c => `
+      <div class="card" style="padding: 0; overflow: hidden;">
+        <img src="/video?device=${c.device}" style="width: 100%; aspect-ratio: 16/9; object-fit: cover; display: block;">
+        <div style="padding: 8px 12px; background: rgba(12,19,34,0.9);">
+          <div style="color: #fff; font-size: 12px; font-weight: 600;">${c.label}</div>
+          <div style="color: #64748b; font-size: 10px;">/dev/video${c.device}</div>
+        </div>
+      </div>
+    `).join('');
+    const allSlots = ['screen', 'inside', 'thermal', 'global']
+    const slotIcons = { screen: '📷', inside: '🔍', thermal: '🔥', global: '🌐' }
+    const slotLabels = { screen: 'Écran HMI', inside: 'Intérieur', thermal: 'Thermique', global: 'Vue globale' }
+
+    const fullPreviews = allSlots.map(role => {
+      const cam = previewCams.find(c => c.role === role)
+      if (cam) {
+        return `
+          <div class="card" style="padding: 0; overflow: hidden;">
+            <img src="/video?device=${cam.device}" style="width: 100%; aspect-ratio: 16/9; object-fit: cover; display: block;">
+            <div style="padding: 8px 12px; background: rgba(12,19,34,0.9);">
+              <div style="color: #fff; font-size: 12px; font-weight: 600;">${slotIcons[role]} ${slotLabels[role]}</div>
+              <div style="color: #64748b; font-size: 10px;">/dev/video${cam.device} • ${cam.name || ''}</div>
+            </div>
+          </div>`
+      } else {
+        return `
+          <div class="card" style="padding: 0; overflow: hidden; opacity: 0.5;">
+            <div style="width: 100%; aspect-ratio: 16/9; background: rgba(0,0,0,0.4); display: flex; flex-direction: column; align-items: center; justify-content: center;">
+              <div style="font-size: 40px; opacity: 0.3;">${slotIcons[role]}</div>
+              <div style="color: #4a5e80; font-size: 11px; margin-top: 8px;">Non assignée</div>
+            </div>
+            <div style="padding: 8px 12px; background: rgba(12,19,34,0.9);">
+              <div style="color: #64748b; font-size: 12px; font-weight: 600;">${slotIcons[role]} ${slotLabels[role]}</div>
+              <div style="color: #4a5e80; font-size: 10px;">Emplacement libre</div>
+            </div>
+          </div>`
+      }
+    }).join('')
+
+    document.getElementById('cameraPreviews').innerHTML = fullPreviews
+
+    log(`${data.detected_count} caméra(s) détectée(s)`, 'ok');
+  } catch (e) {
+    log('Erreur scan caméras: ' + e.message, 'err');
+  }
+}
+
+async function assignCamera(device) {
+  const role = document.getElementById('role_' + device).value;
+  const labels = {
+    screen: 'Écran HMI',
+    inside: 'Intérieur machine',
+    thermal: 'Thermique',
+    global: 'Vue globale',
+  };
+
+  try {
+    await fetch('/api/cameras/assign', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ device, role, label: labels[role] || '' })
+    });
+    log(`Caméra device ${device} → rôle: ${role}`, 'ok');
+    setTimeout(scanCameras, 300);
+  } catch (e) {
+    log('Erreur assignation: ' + e.message, 'err');
+  }
+}
+
+async function refreshNetwork() {
+  try {
+    const r = await fetch('/api/network');
+    const d = await r.json();
+    document.getElementById('netEthIp').textContent = d.ethernetIp || '—';
+    document.getElementById('netApi').textContent = d.serverUrl || '—';
+
+    if (d.mqttOk) {
+      document.getElementById('netMqttBadge').className = 'badge ok';
+      document.getElementById('netMqttBadge').textContent = '✓ OK';
+      document.getElementById('mqttBadge').className = 'badge ok';
+    } else {
+      document.getElementById('netMqttBadge').className = 'badge err';
+      document.getElementById('netMqttBadge').textContent = '✗ OFF';
+    }
+
+    if (d.serverOk) {
+      document.getElementById('netApiBadge').className = 'badge ok';
+      document.getElementById('netApiBadge').textContent = '✓ OK';
+      document.getElementById('serverBadge').className = 'badge ok';
+    } else {
+      document.getElementById('netApiBadge').className = 'badge err';
+      document.getElementById('netApiBadge').textContent = '✗ OFF';
+    }
+  } catch (e) {}
+}
+
+async function testConnection() {
+  const server = document.getElementById('f-server').value;
+  const port = document.getElementById('f-mqttPort').value;
+  document.getElementById('testResult').innerHTML = '<span class="badge warn">Test en cours...</span>';
+  try {
+    const r = await fetch(`/api/test?server=${server}&port=${port}`);
+    const d = await r.json();
+    document.getElementById('testResult').innerHTML = d.ok
+      ? '<span class="badge ok">✅ Connexion OK (API + MQTT)</span>'
+      : `<span class="badge err">❌ ${d.error || 'Erreur'}</span>`;
+    log('Test connexion: ' + (d.ok ? 'OK' : 'ÉCHEC'), d.ok ? 'ok' : 'err');
+  } catch (e) {
+    document.getElementById('testResult').innerHTML = '<span class="badge err">❌ Erreur</span>';
+  }
+}
+
+async function refreshSystem() {
+  try {
+    const r = await fetch('/api/system');
+    const d = await r.json();
+    document.getElementById('cpuUsage').textContent = (d.cpu || 0).toFixed(0) + '%';
+    document.getElementById('ramUsage').textContent = (d.ram || 0).toFixed(0) + '%';
+    document.getElementById('cpuTemp').textContent = (d.temp || 0).toFixed(0) + '°C';
+    document.getElementById('uptime').textContent = d.uptime || '—';
+    document.getElementById('msgCount').textContent = d.msgCount || 0;
+    document.getElementById('ticketCount').textContent = d.ticketCount || 0;
+  } catch (e) {}
+}
+
+function refreshLogs() {
+  log('Actualisation logs...', 'info');
+}
+
+function addSensor(type) {
+  alert(`Ajout manuel de capteur ${type} — À implémenter\n(Wizard guidé étape par étape)`);
+}
+
+function restart() {
+  if (!confirm('Redémarrer les services Excubia ?')) return;
+  fetch('/api/restart', {method: 'POST'});
+  log('Redémarrage en cours...', 'warn');
+}
+
+function factoryReset() {
+  if (!confirm('⚠️ RESET USINE ?\nToutes les configurations seront effacées.')) return;
+  if (!confirm('Êtes-vous VRAIMENT sûr ?')) return;
+  fetch('/api/reset', {method: 'POST'});
+  log('Reset usine en cours...', 'err');
+}
+
+// ============================================
+// INIT
+// ============================================
+loadConfig();
+refreshNetwork();
+setInterval(refreshNetwork, 10000);
+setInterval(() => { if (currentTab === 'system') refreshSystem(); }, 5000);
+setInterval(() => { if (currentTab === 'sensors') scanHardware(); }, 15000);
+</script>
+</body>
+</html>
