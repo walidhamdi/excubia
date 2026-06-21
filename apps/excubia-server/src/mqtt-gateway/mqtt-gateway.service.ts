@@ -1,42 +1,54 @@
-import { Injectable, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import * as mqtt from 'mqtt';
 import { PrismaService } from '../prisma/prisma.service';
 import { EscalationService } from '../escalation/escalation.service';
 import { EventsGateway } from './events.gateway';
+import { RepairOrderDedupRegistry } from './repair-order-dedup-registry';
+import { SensorSnapshotBuilder } from './sensor-snapshot-builder';
+import { KnowledgeBaseHintProvider } from './knowledge-base-hint-provider';
+import { JetsonHeartbeatService } from './jetson-heartbeat.service';
+import type { AppConfig } from '../config/configuration';
+
 @Injectable()
 export class MqttGatewayService implements OnModuleInit, OnModuleDestroy {
-  private ticketLock: Record<string, number> = {};
+  private readonly logger = new Logger(MqttGatewayService.name);
   private client: mqtt.MqttClient;
 
   constructor(
     private prisma: PrismaService,
     private escalation: EscalationService,
     private wsGateway: EventsGateway,
+    private readonly configService: ConfigService<AppConfig, true>,
+    private dedup: RepairOrderDedupRegistry,
+    private snapshot: SensorSnapshotBuilder,
+    private kbHints: KnowledgeBaseHintProvider,
+    private jetsonHeartbeat: JetsonHeartbeatService,
   ) {}
 
   async onModuleInit() {
-    this.client = mqtt.connect('mqtt://localhost:1885');
+    const brokerUrl = this.configService.get('mqtt.brokerUrl', { infer: true });
+    this.client = mqtt.connect(brokerUrl);
 
     this.client.on('connect', () => {
-      console.log('[MQTT] Connected to broker');
-      // Écoute tous les messages Excubia
+      this.logger.log(`Connected to broker ${brokerUrl}`);
       this.client.subscribe('excubia/#', (err) => {
-        if (!err) console.log('[MQTT] Subscribed to excubia/#');
+        if (!err) this.logger.log('Subscribed to excubia/#');
       });
     });
 
     this.client.on('message', async (topic, message) => {
       try {
         const data = JSON.parse(message.toString());
-        console.log(`[MQTT] ${topic} →`, data);
+        this.logger.debug(`${topic} → ${JSON.stringify(data)}`);
         await this.handleMessage(topic, data);
       } catch (e) {
-        console.error('[MQTT] Parse error:', e.message);
+        this.logger.error(`Parse error on ${topic}: ${(e as Error).message}`);
       }
     });
 
     this.client.on('error', (err) => {
-      console.error('[MQTT] Error:', err.message);
+      this.logger.error(`Broker error: ${err.message}`);
     });
   }
 
@@ -56,7 +68,7 @@ export class MqttGatewayService implements OnModuleInit, OnModuleDestroy {
     // HEARTBEAT : excubia/jetsons/{machineId}/heartbeat
     // ============================================
     if (parts[1] === 'jetsons' && parts[3] === 'heartbeat') {
-      await this.handleHeartbeat(parts[2], data);
+      await this.jetsonHeartbeat.handleHeartbeat(parts[2], data);
       return;
     }
 
@@ -68,7 +80,7 @@ export class MqttGatewayService implements OnModuleInit, OnModuleDestroy {
     // Cherche la machine par nom ou ID
     const machine = await this.findMachine(machineIdentifier);
     if (!machine) {
-      console.log(`[MQTT] Machine inconnue: ${machineIdentifier}`);
+      this.logger.warn(`Machine inconnue: ${machineIdentifier}`);
       return;
     }
 
@@ -160,21 +172,21 @@ export class MqttGatewayService implements OnModuleInit, OnModuleDestroy {
       const message = data.message || 'Tour lumineuse rouge - machine en erreur';
 
       // Vérifier si un ticket ouvert existe déjà pour cette machine
-      const existingTicket = await this.prisma.ticket.findFirst({
+      const existingTicket = await this.prisma.repairOrder.findFirst({
         where: { machineId: machine.id, status: { in: ['OPEN', 'ASSIGNED', 'IN_PROGRESS'] } },
         orderBy: { createdAt: 'desc' },
       });
 
       if (existingTicket && errorCode) {
         // Mettre à jour le ticket existant avec le code erreur de la tour
-        await this.prisma.ticket.update({
+        await this.prisma.repairOrder.update({
           where: { id: existingTicket.id },
           data: {
             errorCode,
             description: `${message} | ${existingTicket.description || ''}`,
           },
         });
-        console.log(`[MQTT] Ticket ${existingTicket.id.substring(0, 8)} mis à jour avec errorCode #${errorCode}`);
+        this.logger.log(`Ticket ${existingTicket.id.substring(0, 8)} mis à jour avec errorCode #${errorCode}`);
       } else {
         await this.createAutoTicket(machine, event, 'HIGH', message, errorCode);
       }
@@ -296,7 +308,7 @@ export class MqttGatewayService implements OnModuleInit, OnModuleDestroy {
     // SHADOW MODE - Apprentissage silencieux
     // ============================================
     if (machine.learningMode === 'SHADOW') {
-      console.log(`[SHADOW] ${machine.name} en mode rodage — événement enregistré, PAS de ticket créé`);
+      this.logger.log(`[SHADOW] ${machine.name} en mode rodage — événement enregistré, PAS de ticket créé`);
       // Incrémenter le compteur d'événements observés
       await this.prisma.machine.update({
         where: { id: machine.id },
@@ -309,34 +321,34 @@ export class MqttGatewayService implements OnModuleInit, OnModuleDestroy {
     // SLEEP MODE - Maintenance lourde
     // ============================================
     if (machine.sleepMode === true) {
-      console.log(`[SLEEP] ${machine.name} en sommeil (${machine.sleepReason || 'maintenance'}) — événement ignoré`);
+      this.logger.log(`[SLEEP] ${machine.name} en sommeil (${machine.sleepReason || 'maintenance'}) — événement ignoré`);
       return null;
     }
 
     // Verrou immédiat — poser AVANT toute vérification async
-    const now = Date.now();
-    if (this.ticketLock[machine.id] && (now - this.ticketLock[machine.id]) < 30000) {
-      console.log(`[MQTT] Verrou actif pour ${machine.name} (${Math.round((now - this.ticketLock[machine.id]) / 1000)}s), pas de doublon`);
+    const activeLockAge = this.dedup.ageOfActiveLock(machine.id);
+    if (activeLockAge !== null) {
+      this.logger.debug(`Verrou actif pour ${machine.name} (${Math.round(activeLockAge / 1000)}s), pas de doublon`);
       // Mettre à jour le ticket existant avec errorCode si fourni
       if (errorCode) {
-        const recent = await this.prisma.ticket.findFirst({
+        const recent = await this.prisma.repairOrder.findFirst({
           where: { machineId: machine.id },
           orderBy: { createdAt: 'desc' },
         });
         if (recent && !recent.errorCode) {
-          await this.prisma.ticket.update({
+          await this.prisma.repairOrder.update({
             where: { id: recent.id },
             data: { errorCode, description: `${description} | ${recent.description || ''}` },
           });
-          console.log(`[MQTT] Ticket ${recent.id.substring(0, 8)} mis à jour avec #${errorCode}`);
+          this.logger.log(`Ticket ${recent.id.substring(0, 8)} mis à jour avec #${errorCode}`);
         }
       }
       return null;
     }
     // Poser le verrou IMMÉDIATEMENT
-    this.ticketLock[machine.id] = now;
+    this.dedup.acquire(machine.id);
 
-    const existingTicket = await this.prisma.ticket.findFirst({
+    const existingTicket = await this.prisma.repairOrder.findFirst({
       where: {
         machineId: machine.id,
         status: { in: ['OPEN', 'ASSIGNED', 'IN_PROGRESS'] },
@@ -344,9 +356,9 @@ export class MqttGatewayService implements OnModuleInit, OnModuleDestroy {
       orderBy: { createdAt: 'desc' },
     });
     if (existingTicket) {
-      console.log(`[MQTT] Ticket déjà ouvert pour ${machine.name}, pas de doublon`);
+      this.logger.debug(`Ticket déjà ouvert pour ${machine.name}, pas de doublon`);
       if (errorCode && !existingTicket.errorCode) {
-        await this.prisma.ticket.update({
+        await this.prisma.repairOrder.update({
           where: { id: existingTicket.id },
           data: { errorCode, description: `${description} | ${existingTicket.description || ''}` },
         });
@@ -355,49 +367,12 @@ export class MqttGatewayService implements OnModuleInit, OnModuleDestroy {
     }
 
     // Chercher dans la base de connaissances
-    let knowledgeHint = '';
-    if (errorCode) {
-      const knowledge = await this.prisma.knowledgeBase.findFirst({
-        where: { errorCode },
-      });
-      if (knowledge) {
-        knowledgeHint = ` | Solution connue: ${knowledge.solutions[0] || 'voir fiche'}`;
-        // Incrémenter le compteur d'occurrences
-        await this.prisma.knowledgeBase.update({
-          where: { id: knowledge.id },
-          data: { occurrences: { increment: 1 } },
-        });
-      }
-    }
+    const knowledgeHint = await this.kbHints.fetchHint(errorCode);
 
-    // Récupérer les 30 derniers événements de cette machine (snapshot capteurs)
-    const recentEvents = await this.prisma.event.findMany({
-      where: { machineId: machine.id },
-      orderBy: { createdAt: 'desc' },
-      take: 30,
-    });
+    // Construire le snapshot capteurs
+    const sensorSnapshot = await this.snapshot.build(machine.id, event?.sensorType);
 
-    const sensorSnapshot = {
-      triggerTime: new Date().toISOString(),
-      triggerType: event?.sensorType || 'TOWER',
-      reference: {
-        current: 3.5,
-        vibration: 0.12,
-        temperature: 55,
-      },
-      peakValues: {
-        current: Math.max(...recentEvents.filter(e => e.sensorType === 'CURRENT').map(e => (e.data as any)?.rms || 0), 0),
-        vibration: Math.max(...recentEvents.filter(e => e.sensorType === 'VIBRATION').map(e => (e.data as any)?.anomaly_score || 0), 0),
-      },
-      timeline: recentEvents.reverse().map(e => ({
-        time: e.createdAt,
-        type: e.sensorType,
-        state: e.state,
-        data: e.data,
-      })),
-    };
-
-    const ticket = await this.prisma.ticket.create({
+    const ticket = await this.prisma.repairOrder.create({
       data: {
         machineId: machine.id,
         eventId: event.id,
@@ -408,54 +383,11 @@ export class MqttGatewayService implements OnModuleInit, OnModuleDestroy {
       },
     });
 
-    console.log(`[MQTT] Ticket AUTO créé: ${ticket.id} | ${machine.name} | ${priority} | ${description}`);
+    this.logger.log(`Ticket AUTO créé: ${ticket.id} | ${machine.name} | ${priority} | ${description}`);
         this.wsGateway.emitNewTicket(ticket);
     // Déclencher l'escalade niveau 1
     await this.escalation.triggerEscalation(ticket.id, 1);
 
     return ticket;
-  }
-  // ============================================
-  // HEARTBEAT - signal de vie du Jetson
-  // ============================================
-  private async handleHeartbeat(machineId: string, data: any) {
-    try {
-      // Vérifier que la machine existe
-      const machine = await this.prisma.machine.findUnique({
-        where: { id: machineId },
-      });
-      if (!machine) {
-        console.log(`[HEARTBEAT] Machine inconnue: ${machineId}`);
-        return;
-      }
-
-      // Upsert le dernier heartbeat en base
-      await this.prisma.jetsonHeartbeat.upsert({
-        where: { machineId },
-        create: {
-          machineId,
-          uptimeSeconds: data.uptime_seconds || 0,
-          cpuTempC: data.cpu_temp_c || null,
-          cpuPercent: data.cpu_percent || null,
-          memoryPercent: data.memory_percent || null,
-          camerasConfigured: data.cameras_configured || 0,
-          ocrActive: data.ocr_active || false,
-          status: data.status || 'online',
-          lastSeenAt: new Date(),
-        },
-        update: {
-          uptimeSeconds: data.uptime_seconds || 0,
-          cpuTempC: data.cpu_temp_c || null,
-          cpuPercent: data.cpu_percent || null,
-          memoryPercent: data.memory_percent || null,
-          camerasConfigured: data.cameras_configured || 0,
-          ocrActive: data.ocr_active || false,
-          status: data.status || 'online',
-          lastSeenAt: new Date(),
-        },
-      });
-    } catch (err: any) {
-      console.log(`[HEARTBEAT] Erreur: ${err.message}`);
-    }
   }
 }

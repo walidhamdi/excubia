@@ -1,7 +1,8 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
-import App, { PasswordConfirmProvider } from './App.tsx'
+import App from './App.tsx'
+import { PasswordConfirmProvider } from './contexts/PasswordConfirmContext'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

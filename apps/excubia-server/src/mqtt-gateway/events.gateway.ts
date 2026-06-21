@@ -29,10 +29,22 @@ export class EventsGateway {
     this.server.emit('event:new', event);
   }
   emitNewTicket(ticket: any) {
+    // Dual emit during Phase 2 backward-compat window: legacy `ticket:*` for
+    // already-deployed dashboard/mobile clients, canonical `repair-order:*` for
+    // clients that switched in PR B / PR C.
     this.server.emit('ticket:new', ticket);
+    this.server.emit('repair-order:new', ticket);
   }
   emitTicketUpdate(ticket: any) {
     this.server.emit('ticket:update', ticket);
+    this.server.emit('repair-order:update', ticket);
+  }
+  // Canonical aliases for callers using the new vocabulary; same payload.
+  emitNewRepairOrder(repairOrder: any) {
+    this.emitNewTicket(repairOrder);
+  }
+  emitRepairOrderUpdate(repairOrder: any) {
+    this.emitTicketUpdate(repairOrder);
   }
   emitEscalation(data: any) {
     this.server.emit('escalation:triggered', data);

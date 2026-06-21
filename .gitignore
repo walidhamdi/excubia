@@ -21,6 +21,18 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
+# Vite / TS build artifacts
+*.tsbuildinfo
+
+# Expo / React Native
+.expo/
+.expo-shared/
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
 # Env / secrets
 .env
 .env.*

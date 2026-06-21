@@ -1,10 +1,31 @@
-import { Injectable } from '@nestjs/common';
-import { Cron, CronExpression } from '@nestjs/schedule';
+import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { ReinforcementService } from './reinforcement.service';
+import { DowntimeAlertsService } from './downtime-alerts.service';
+import { PlannedStopsService } from './planned-stops.service';
 
+/**
+ * Façade exposing the escalation public surface used by EscalationController
+ * (and by MqttGatewayService for triggerEscalation + isPlannedStop). Owns
+ * rule/level CRUD, rule matching, escalation triggering, verifyResolution and
+ * getEscalationHistory directly; delegates Reinforcement / Downtime / Planned
+ * Stops to dedicated sibling services (extracted per domain-map D7/D8/D9).
+ *
+ * Behavior preserved 100% — every public method signature matches the
+ * pre-cleanup EscalationService verbatim. The @Cron job was moved to
+ * EscalationCronService (sibling); MqttGatewayService still imports
+ * EscalationService and uses triggerEscalation / isPlannedStop unchanged.
+ */
 @Injectable()
 export class EscalationService {
-  constructor(private prisma: PrismaService) {}
+  private readonly logger = new Logger(EscalationService.name);
+
+  constructor(
+    private prisma: PrismaService,
+    private reinforcement: ReinforcementService,
+    private downtimeAlerts: DowntimeAlertsService,
+    private plannedStops: PlannedStopsService,
+  ) {}
 
   // ============================================
   // RÈGLES D'ESCALADE (configurées par l'admin)
@@ -126,7 +147,7 @@ export class EscalationService {
   // ============================================
 
   async triggerEscalation(ticketId: string, levelNumber: number) {
-    const ticket = await this.prisma.ticket.findUnique({
+    const ticket = await this.prisma.repairOrder.findUnique({
       where: { id: ticketId },
       include: { machine: true },
     });
@@ -158,7 +179,7 @@ export class EscalationService {
         });
 
         // TODO: Envoyer la vraie notification (push, sms, email)
-        console.log(
+        this.logger.log(
           `[ESCALADE] Niveau ${levelNumber} | ${channel} → User ${levelUser.userId} | Ticket ${ticketId}`,
         );
       }
@@ -168,111 +189,33 @@ export class EscalationService {
   }
 
   // ============================================
-  // NOTIFICATIONS TEMPS D'ARRÊT (continue même si assigné)
+  // NOTIFICATIONS TEMPS D'ARRÊT — delegated to DowntimeAlertsService (D8)
   // ============================================
 
-  async checkDowntime(ticketId: string) {
-    const ticket = await this.prisma.ticket.findUnique({
-      where: { id: ticketId },
-      include: { machine: true },
-    });
-
-    if (!ticket || ticket.status === 'CLOSED' || ticket.status === 'VERIFIED') return;
-
-    const minutesDown = Math.floor(
-      (Date.now() - ticket.createdAt.getTime()) / 60000,
-    );
-
-    // Vérifier si c'est un arrêt planifié
-    const plannedStop = await this.prisma.plannedStop.findFirst({
-      where: {
-        machineId: ticket.machineId,
-        startAt: { lte: new Date() },
-        endAt: { gte: new Date() },
-      },
-    });
-
-    const isPlanned = !!plannedStop;
-
-    // Chercher les seuils configurés
-    const thresholds = await this.prisma.downtimeThreshold.findMany({
-      where: { isActive: true },
-      orderBy: { minutes: 'asc' },
-    });
-
-    for (const threshold of thresholds) {
-      if (minutesDown >= threshold.minutes) {
-        // Vérifier si on a déjà envoyé cette alerte
-        const existing = await this.prisma.downtimeAlert.findFirst({
-          where: { ticketId, minutesDown: threshold.minutes },
-        });
-
-        if (!existing) {
-          await this.prisma.downtimeAlert.create({
-            data: {
-              ticketId,
-              minutesDown: threshold.minutes,
-              notifiedTo: threshold.notifyUsers,
-              message: `${ticket.machine.name} arrêtée depuis ${threshold.minutes} min${isPlanned ? ' (arrêt planifié en cours)' : ''}`,
-              isPlanned,
-            },
-          });
-
-          console.log(
-            `[DOWNTIME] ${threshold.minutes} min | ${ticket.machine.name} | Planifié: ${isPlanned}`,
-          );
-        }
-      }
-    }
-
-    return { minutesDown, isPlanned };
+  checkDowntime(ticketId: string) {
+    return this.downtimeAlerts.checkDowntime(ticketId);
   }
 
   // ============================================
-  // DEMANDE DE RENFORT
+  // DEMANDE DE RENFORT — delegated to ReinforcementService (D7)
   // ============================================
 
-  async requestReinforcement(data: {
+  requestReinforcement(data: {
     ticketId: string;
     requestedById: string;
     requestedToId: string;
     message?: string;
     audioUrl?: string;
   }) {
-    const request = await this.prisma.reinforcementRequest.create({
-      data,
-      include: { requestedBy: true, requestedTo: true, ticket: true },
-    });
-
-    console.log(
-      `[RENFORT] ${request.requestedBy.name} demande l'aide de ${request.requestedTo.name}`,
-    );
-
-    return request;
+    return this.reinforcement.requestReinforcement(data);
   }
 
-  async respondReinforcement(id: string, accept: boolean) {
-    const request = await this.prisma.reinforcementRequest.update({
-      where: { id },
-      data: {
-        status: accept ? 'ACCEPTED' : 'DECLINED',
-        respondedAt: new Date(),
-      },
-      include: { requestedBy: true, requestedTo: true },
-    });
-
-    console.log(
-      `[RENFORT] ${request.requestedTo.name} a ${accept ? 'ACCEPTÉ' : 'REFUSÉ'} la demande`,
-    );
-
-    return request;
+  respondReinforcement(id: string, accept: boolean) {
+    return this.reinforcement.respondReinforcement(id, accept);
   }
 
-  async getReinforcementsByTicket(ticketId: string) {
-    return this.prisma.reinforcementRequest.findMany({
-      where: { ticketId },
-      include: { requestedBy: true, requestedTo: true },
-    });
+  getReinforcementsByTicket(ticketId: string) {
+    return this.reinforcement.getReinforcementsByTicket(ticketId);
   }
 
   // ============================================
@@ -289,7 +232,7 @@ export class EscalationService {
       && sensorData.towerOk && sensorData.visionOk;
 
     if (allOk) {
-      await this.prisma.ticket.update({
+      await this.prisma.repairOrder.update({
         where: { id: ticketId },
         data: {
           verificationStatus: 'PASSED',
@@ -298,9 +241,9 @@ export class EscalationService {
           status: 'VERIFIED',
         },
       });
-      console.log(`[VÉRIFICATION] Ticket ${ticketId} → VALIDÉ par capteurs ✅`);
+      this.logger.log(`[VÉRIFICATION] Ticket ${ticketId} → VALIDÉ par capteurs ✅`);
     } else {
-      await this.prisma.ticket.update({
+      await this.prisma.repairOrder.update({
         where: { id: ticketId },
         data: {
           verificationStatus: 'FAILED',
@@ -312,17 +255,17 @@ export class EscalationService {
           inconsistencyDetails: `Capteurs: courant=${sensorData.currentOk}, vibration=${sensorData.vibrationOk}, tour=${sensorData.towerOk}, vision=${sensorData.visionOk}`,
         },
       });
-      console.log(`[VÉRIFICATION] Ticket ${ticketId} → ÉCHOUÉ ❌ Machine toujours en panne`);
+      this.logger.warn(`[VÉRIFICATION] Ticket ${ticketId} → ÉCHOUÉ ❌ Machine toujours en panne`);
     }
 
     return { ticketId, passed: allOk, details: sensorData };
   }
 
   // ============================================
-  // ARRÊTS PLANIFIÉS
+  // ARRÊTS PLANIFIÉS — delegated to PlannedStopsService (D9)
   // ============================================
 
-  async createPlannedStop(data: {
+  createPlannedStop(data: {
     machineId: string;
     type: 'SHIFT_CHANGE' | 'BREAK' | 'PREVENTIVE' | 'PRODUCTION_CHANGE' | 'CALIBRATION' | 'WEEKEND' | 'CUSTOM';
     description?: string;
@@ -332,27 +275,25 @@ export class EscalationService {
     recurrence?: string;
     createdBy: string;
   }) {
-    return this.prisma.plannedStop.create({
-      data: {
-        ...data,
-        startAt: new Date(data.startAt),
-        endAt: new Date(data.endAt),
-      },
-      include: { machine: true },
-    });
+    return this.plannedStops.createPlannedStop(data);
   }
 
-  async getPlannedStops(machineId?: string) {
-    return this.prisma.plannedStop.findMany({
-      where: machineId ? { machineId } : {},
-      include: { machine: true },
-      orderBy: { startAt: 'asc' },
-    });
+  getPlannedStops(machineId?: string) {
+    return this.plannedStops.getPlannedStops(machineId);
   }
-  
-  async deletePlannedStop(id: string) {
-    return this.prisma.plannedStop.delete({ where: { id } });
+
+  deletePlannedStop(id: string) {
+    return this.plannedStops.deletePlannedStop(id);
   }
+
+  isPlannedStop(machineId: string): Promise<boolean> {
+    return this.plannedStops.isPlannedStop(machineId);
+  }
+
+  // ============================================
+  // RULE / LEVEL UPDATES + DELETES
+  // ============================================
+
   async updateRule(id: string, data: any) {
     const { levels, ...ruleData } = data;
     return this.prisma.escalationRule.update({ where: { id }, data: ruleData });
@@ -373,6 +314,7 @@ export class EscalationService {
     }
     return updated;
   }
+
   async deleteRule(id: string) {
     const levels = await this.prisma.escalationLevel.findMany({ where: { ruleId: id } });
     for (const level of levels) {
@@ -389,17 +331,6 @@ export class EscalationService {
     return this.prisma.escalationLevel.delete({ where: { id } });
   }
 
-  async isPlannedStop(machineId: string): Promise<boolean> {
-    const stop = await this.prisma.plannedStop.findFirst({
-      where: {
-        machineId,
-        startAt: { lte: new Date() },
-        endAt: { gte: new Date() },
-      },
-    });
-    return !!stop;
-  }
-
   // ============================================
   // HISTORIQUE ESCALADE PAR TICKET
   // ============================================
@@ -411,56 +342,4 @@ export class EscalationService {
       orderBy: { sentAt: 'asc' },
     });
   }
-  // ============================================
-  // CRON - Vérifie toutes les 30s les tickets non pris en charge
-  // ============================================
-  @Cron('*/30 * * * * *')
-  async checkPendingTickets() {
-    const now = Date.now();
-    // Tickets OPEN ou ASSIGNED non résolus
-    const tickets = await this.prisma.ticket.findMany({
-      where: {
-        status: { in: ['OPEN', 'ASSIGNED', 'IN_PROGRESS'] },
-      },
-      include: { machine: true },
-    });
-
-    for (const ticket of tickets) {
-      const createdAt = new Date(ticket.createdAt).getTime();
-      const elapsedMinutes = Math.floor((now - createdAt) / 60000);
-
-      // Trouver la règle d'escalade pour cette machine
-      const rule = await this.findMatchingRule(ticket);
-      if (!rule || !rule.levels) continue;
-
-      // Si le ticket est déjà pris en charge, ne pas escalader
-      if (ticket.status !== 'OPEN') continue;
-
-      // Pour chaque niveau, vérifier s'il doit être déclenché
-      for (const level of rule.levels.sort((a: any, b: any) => a.level - b.level)) {
-        if (elapsedMinutes < level.delayMinutes) continue;
-
-        // Vérifier si déjà notifié
-        const existing = await this.prisma.escalationNotification.findFirst({
-          where: { ticketId: ticket.id, levelId: level.id },
-        });
-        if (existing) continue;
-
-        // Déclencher la notification
-        console.log(`[CRON ESCALADE] Ticket ${ticket.id.slice(0, 8)} → Niveau ${level.level} (${elapsedMinutes} min)`);
-        for (const levelUser of level.users) {
-          for (const channel of level.channels) {
-            await this.prisma.escalationNotification.create({
-              data: {
-                ticketId: ticket.id,
-                levelId: level.id,
-                userId: levelUser.userId,
-                channel,
-              },
-            });
-          }
-        }
-      }
-    }
-  }
- }
+}

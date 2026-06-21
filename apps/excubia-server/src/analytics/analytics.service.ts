@@ -8,8 +8,8 @@ export class AnalyticsService {
   async getSystemHealth() {
     const machines = await this.prisma.machine.findMany();
     const totalEvents = await this.prisma.event.count();
-    const totalTickets = await this.prisma.ticket.count();
-    const openTickets = await this.prisma.ticket.count({ where: { status: { in: ['OPEN', 'ASSIGNED', 'IN_PROGRESS'] } } });
+    const totalTickets = await this.prisma.repairOrder.count();
+    const openTickets = await this.prisma.repairOrder.count({ where: { status: { in: ['OPEN', 'ASSIGNED', 'IN_PROGRESS'] } } });
     const users = await this.prisma.user.count();
 
     const jetsons = machines
@@ -67,7 +67,7 @@ export class AnalyticsService {
     if (filters.zone) machineWhere.zone = filters.zone;
 
     // Tickets avec filtre zone via machine
-    const tickets = await this.prisma.ticket.findMany({
+    const tickets = await this.prisma.repairOrder.findMany({
       where: {
         ...where,
         ...(filters.zone ? { machine: { zone: filters.zone } } : {}),

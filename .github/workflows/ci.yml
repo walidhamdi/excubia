@@ -1,0 +1,123 @@
+name: CI
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: [main, dev]
+
+# Cancel in-progress runs when a new commit is pushed to the same PR/branch.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # --------------------------------------------------------------------------
+  # Backend (NestJS) — install, lint, typecheck, test, build
+  # --------------------------------------------------------------------------
+  server:
+    name: excubia-server
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/excubia-server
+    env:
+      # CI-only values to satisfy joi env validation. Never used in production.
+      NODE_ENV: test
+      JWT_SECRET: ci-only-jwt-secret-32-characters-long
+      DATABASE_URL: postgresql://test:test@localhost:5432/test
+      MINIO_SECRET_KEY: ci-only-minio-secret
+      MQTT_BROKER_URL: mqtt://localhost:1883
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: apps/excubia-server/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Generate Prisma client
+        run: npx prisma generate
+      - name: Lint
+        run: npm run lint:check
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Test
+        run: npm test
+      - name: Build
+        run: npm run build
+
+  # --------------------------------------------------------------------------
+  # Dashboard (Vite + React) — install, lint, typecheck (via build), build
+  # --------------------------------------------------------------------------
+  dashboard:
+    name: excubia-dashboard
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/excubia-dashboard
+    env:
+      VITE_API_URL: http://localhost:3001
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: apps/excubia-dashboard/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: Build (includes typecheck)
+        run: npm run build
+
+  # --------------------------------------------------------------------------
+  # Mobile (React Native / Expo) — install + typecheck only
+  # (full Expo build requires a custom dev environment we don't set up in CI)
+  # --------------------------------------------------------------------------
+  mobile:
+    name: excubia-mobile
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/excubia-mobile
+    env:
+      EXPO_PUBLIC_API_URL: http://localhost:3001
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: apps/excubia-mobile/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+
+  # --------------------------------------------------------------------------
+  # Edge (Python / FastAPI) — syntax check and import smoke test
+  # --------------------------------------------------------------------------
+  edge:
+    name: excubia-edge
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/excubia-edge
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Syntax check
+        run: |
+          python -m py_compile \
+            excubia_edge/__init__.py \
+            excubia_edge/__main__.py \
+            excubia_edge/app.py \
+            excubia_edge/backend_client.py \
+            excubia_edge/camera_stream.py \
+            excubia_edge/config.py \
+            excubia_edge/logger.py

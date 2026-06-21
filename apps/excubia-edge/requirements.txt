@@ -1,0 +1,16 @@
+# Excubia edge — runtime dependencies. Mirrors pyproject.toml so deployments
+# that prefer `pip install -r requirements.txt` (Dockerfile, Jetson cron jobs,
+# etc.) get the same resolution as `pip install .`.
+#
+# Pin tightening note: bump these to exact pins (==) for reproducible Jetson
+# images once the device-side OpenCV/numpy ABI is confirmed. Today's ranges
+# match pyproject.toml; both files MUST be edited together.
+
+fastapi>=0.110,<0.116
+uvicorn[standard]>=0.27,<0.33
+paho-mqtt>=2.0,<3.0
+requests>=2.31,<3.0
+pytesseract>=0.3.10,<0.4
+opencv-python-headless>=4.8,<5.0
+numpy>=1.24,<3.0
+psutil>=5.9,<7.0

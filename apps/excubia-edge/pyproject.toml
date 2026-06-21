@@ -1,0 +1,62 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "excubia-edge"
+version = "0.1.0"
+description = "Excubia edge runtime: Jetson-side FastAPI app, MQTT publishers, OCR worker, USB camera capture."
+readme = { text = "Edge component of the Excubia industrial-AI supervision system.", content-type = "text/plain" }
+license = { text = "Proprietary" }
+requires-python = ">=3.11"
+authors = [{ name = "Excubia / Fixtronix" }]
+
+# ---- Runtime dependencies -------------------------------------------------
+# Pins reflect the versions in use at extraction time (2026-06-11). When the
+# Jetson runs an older ARM64 OpenCV/numpy ABI, downgrade the cv2/numpy pin to
+# match what the device has installed and re-run the smoke test. paho-mqtt
+# MUST stay >= 2.0 — the code uses `CallbackAPIVersion.VERSION2`.
+dependencies = [
+    "fastapi>=0.110,<0.116",
+    "uvicorn[standard]>=0.27,<0.33",
+    "paho-mqtt>=2.0,<3.0",
+    "requests>=2.31,<3.0",
+    "pytesseract>=0.3.10,<0.4",
+    "opencv-python-headless>=4.8,<5.0",
+    "numpy>=1.24,<3.0",
+    "psutil>=5.9,<7.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "mypy>=1.10",
+    "ruff>=0.5",
+]
+
+[project.scripts]
+excubia-edge = "excubia_edge.__main__:main"
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.packages.find]
+include = ["excubia_edge*"]
+
+[tool.setuptools.package-data]
+excubia_edge = ["ui/*.html"]
+
+# ============================================================================
+# Platform & system-level requirements (NOT installable via pip)
+# ============================================================================
+# Python:    3.11 (the GitHub Actions edge job pins this exact version)
+# OS:        Jetson Linux (L4T) on ARM64, or generic Linux on amd64 for dev
+# Apt:       tesseract-ocr, tesseract-ocr-eng, v4l-utils,
+#            libgl1, libglib2.0-0   (cv2 runtime stubs even when headless)
+# Optional:  i2c-tools              (only if /api/scan/hardware will be used)
+# Kernel:    /dev/video*, /sys/bus/w1/devices, /sys/class/thermal,
+#            /sys/class/video4linux, /proc/loadavg, /proc/meminfo, /proc/uptime
+# OpenCV:    Pinned to opencv-python-headless above; on JetPack, replace with
+#            the NVIDIA-provided ARM64 wheel that matches the L4T release.
+# Tesseract: Reachable on $PATH; pytesseract shells out. Locale data: 'eng'.
+# ============================================================================

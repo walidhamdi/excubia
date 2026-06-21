@@ -30,7 +30,7 @@ export class KnowledgeService {
     if (!kb) return [];
 
     // Récupérer tous les tickets résolus avec ce errorCode
-    const tickets = await this.prisma.ticket.findMany({
+    const tickets = await this.prisma.repairOrder.findMany({
       where: {
         errorCode: kb.errorCode,
         status: { in: ['RESOLVED', 'VERIFIED', 'CLOSED'] },

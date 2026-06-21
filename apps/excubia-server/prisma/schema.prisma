@@ -72,7 +72,7 @@ enum FeedbackType {
   PREVENTIVE             // Maintenance préventive (pas vraiment une panne)
 }
 
-enum TicketStatus {
+enum RepairOrderStatus {
   OPEN
   ASSIGNED
   IN_PROGRESS
@@ -82,7 +82,7 @@ enum TicketStatus {
   REOPENED
 }
 
-enum TicketPriority {
+enum RepairOrderPriority {
   LOW
   MEDIUM
   HIGH
@@ -118,7 +118,7 @@ model User {
   skills    String[]
   isActive  Boolean  @default(true)
   createdAt DateTime @default(now())
-  assignedTickets            Ticket[]                 @relation("AssignedTickets")
+  assignedTickets            RepairOrder[]            @relation("AssignedTickets")
   reinforcementsSent         ReinforcementRequest[]   @relation("RequestedBy")
   reinforcementsReceived     ReinforcementRequest[]   @relation("RequestedTo")
   escalationNotifications    EscalationNotification[]
@@ -159,7 +159,7 @@ model Machine {
   wakeMethod            WakeMethod?              // qui a réveillé
   wakeBy                String?                  // userId qui a réveillé
   events       Event[]
-  tickets      Ticket[]
+  tickets      RepairOrder[]
   plannedStops PlannedStop[]
 }
 
@@ -173,15 +173,15 @@ model Event {
   imageUrl   String?
   createdAt  DateTime   @default(now())
   machine Machine @relation(fields: [machineId], references: [id])
-  ticket  Ticket?
+  ticket  RepairOrder?
 }
 
-model Ticket {
-  id           String         @id @default(uuid())
+model RepairOrder {
+  id           String              @id @default(uuid())
   machineId    String
-  eventId      String?        @unique
-  status       TicketStatus   @default(OPEN)
-  priority     TicketPriority @default(MEDIUM)
+  eventId      String?             @unique
+  status       RepairOrderStatus   @default(OPEN)
+  priority     RepairOrderPriority @default(MEDIUM)
   description  String?
   errorCode    String?
   userId       String?
@@ -195,8 +195,8 @@ model Ticket {
   closedAt     DateTime?
   reopenedAt   DateTime?
   reopenReason String?
-  createdAt    DateTime       @default(now())
-  updatedAt    DateTime       @updatedAt
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
   verificationStatus  String?
   verificationDetails Json?
   observationEndAt    DateTime?
@@ -211,28 +211,24 @@ model Ticket {
   feedbackBy          String?       // userId du tech qui a fermé
   feedbackAt          DateTime?
 
-  
   machine      Machine                @relation(fields: [machineId], references: [id])
   event        Event?                 @relation(fields: [eventId], references: [id])
   assignedTo   User?                  @relation("AssignedTickets", fields: [userId], references: [id])
   escalations  EscalationNotification[]
   reinforcements ReinforcementRequest[]
   downtimeAlerts DowntimeAlert[]
-  
-  
-
 }
 
 model EscalationRule {
-  id          String          @id @default(uuid())
+  id          String                @id @default(uuid())
   name        String
   zone        String?
   machineType String?
   brand       String?
-  priority    TicketPriority?
-  isDefault   Boolean         @default(false)
-  isActive    Boolean         @default(true)
-  createdAt   DateTime        @default(now())
+  priority    RepairOrderPriority?
+  isDefault   Boolean               @default(false)
+  isActive    Boolean               @default(true)
+  createdAt   DateTime              @default(now())
   levels EscalationLevel[]
 }
 
@@ -265,7 +261,7 @@ model EscalationNotification {
   sentAt      DateTime  @default(now())
   respondedAt DateTime?
   responded   Boolean   @default(false)
-  ticket Ticket          @relation(fields: [ticketId], references: [id])
+  ticket RepairOrder     @relation(fields: [ticketId], references: [id])
   level  EscalationLevel @relation(fields: [levelId], references: [id])
   user   User            @relation(fields: [userId], references: [id])
 }
@@ -278,19 +274,19 @@ model DowntimeAlert {
   message     String
   isPlanned   Boolean  @default(false)
   createdAt   DateTime @default(now())
-  ticket Ticket @relation(fields: [ticketId], references: [id])
+  ticket RepairOrder @relation(fields: [ticketId], references: [id])
 }
 
 model DowntimeThreshold {
-  id          String          @id @default(uuid())
+  id          String                @id @default(uuid())
   minutes     Int
   notifyRoles Role[]
   notifyUsers String[]
   channels    String[]
   machineType String?
-  priority    TicketPriority?
-  isActive    Boolean         @default(true)
-  createdAt   DateTime        @default(now())
+  priority    RepairOrderPriority?
+  isActive    Boolean               @default(true)
+  createdAt   DateTime              @default(now())
 }
 
 model ReinforcementRequest {
@@ -304,9 +300,9 @@ model ReinforcementRequest {
   respondedAt    DateTime?
   timeoutMinutes Int                 @default(10)
   createdAt      DateTime            @default(now())
-  ticket      Ticket @relation(fields: [ticketId], references: [id])
-  requestedBy User   @relation("RequestedBy", fields: [requestedById], references: [id])
-  requestedTo User   @relation("RequestedTo", fields: [requestedToId], references: [id])
+  ticket      RepairOrder @relation(fields: [ticketId], references: [id])
+  requestedBy User        @relation("RequestedBy", fields: [requestedById], references: [id])
+  requestedTo User        @relation("RequestedTo", fields: [requestedToId], references: [id])
 }
 
 model PlannedStop {

@@ -1,0 +1,43 @@
+[Unit]
+Description=Excubia Edge (Jetson FastAPI + MQTT publishers + OCR worker)
+Documentation=https://github.com/excubia/excubia
+After=network-online.target mosquitto.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=excubia
+Group=excubia
+
+# Install layout assumed:
+#   /opt/excubia-edge/                — virtualenv with `pip install -e .` of this repo
+#   /var/lib/excubia-edge/            — writable state ($EDGE_HOME), holds config.json
+#   /etc/excubia-edge/edge.env        — operator-edited env file (copy of .env.example)
+WorkingDirectory=/var/lib/excubia-edge
+EnvironmentFile=-/etc/excubia-edge/edge.env
+Environment=EDGE_HOME=/var/lib/excubia-edge
+Environment=EDGE_HOST=0.0.0.0
+Environment=EDGE_PORT=8080
+
+ExecStart=/opt/excubia-edge/bin/python -m excubia_edge
+
+Restart=on-failure
+RestartSec=5s
+
+# Hardening — Jetson-friendly defaults.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/excubia-edge
+PrivateTmp=true
+
+# The edge needs raw V4L2 + I2C + 1-Wire device access.
+SupplementaryGroups=video i2c
+
+# Graceful shutdown so the heartbeat/OCR/camera threads can release MQTT and
+# /dev/video* handles before the process is killed.
+KillMode=mixed
+TimeoutStopSec=15s
+
+[Install]
+WantedBy=multi-user.target

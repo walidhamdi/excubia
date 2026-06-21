@@ -1,20 +1,31 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import * as Minio from 'minio';
+import type { AppConfig } from '../config/configuration';
 
 @Injectable()
-export class UploadService {
-  private client: Minio.Client;
-  private bucket = 'excubia';
+export class UploadService implements OnModuleInit {
+  private readonly logger = new Logger(UploadService.name);
+  private client!: Minio.Client;
+  private bucket!: string;
+  private publicUrl!: string;
 
-  constructor() {
+  constructor(private readonly configService: ConfigService<AppConfig, true>) {}
+
+  onModuleInit() {
+    const minio = this.configService.get('minio', { infer: true });
+
     this.client = new Minio.Client({
-      endPoint: 'localhost',
-      port: 9000,
-      useSSL: false,
-      accessKey: 'excubia',
-      secretKey: 'excubia2026',
+      endPoint: minio.endpoint,
+      port: minio.port,
+      useSSL: minio.useSsl,
+      accessKey: minio.accessKey,
+      secretKey: minio.secretKey,
     });
-    this.initBucket();
+    this.bucket = minio.bucket;
+    this.publicUrl = minio.publicUrl;
+
+    void this.initBucket();
   }
 
   private async initBucket() {
@@ -22,7 +33,6 @@ export class UploadService {
       const exists = await this.client.bucketExists(this.bucket);
       if (!exists) {
         await this.client.makeBucket(this.bucket);
-        // Permettre l'accès public en lecture
         const policy = {
           Version: '2012-10-17',
           Statement: [{
@@ -34,16 +44,16 @@ export class UploadService {
         };
         await this.client.setBucketPolicy(this.bucket, JSON.stringify(policy));
       }
-      console.log('[MINIO] Bucket excubia prêt');
-    } catch (e) {
-      console.error('[MINIO] Erreur init:', e);
+      this.logger.log(`Bucket ${this.bucket} ready`);
+    } catch (error) {
+      this.logger.error(`Bucket init failed: ${this.bucket}`, error as Error);
     }
   }
 
   async uploadFile(buffer: Buffer, filename: string, mimetype: string): Promise<string> {
     const path = `uploads/${Date.now()}-${filename}`;
     await this.client.putObject(this.bucket, path, buffer, buffer.length, { 'Content-Type': mimetype });
-    return `http://localhost:9000/${this.bucket}/${path}`;
+    return `${this.publicUrl}/${this.bucket}/${path}`;
   }
 
   async uploadBase64(base64: string, filename: string, mimetype: string): Promise<string> {
