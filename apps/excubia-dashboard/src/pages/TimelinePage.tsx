@@ -4,6 +4,7 @@ import { Badge } from '../components/ui/Badge'
 import { Btn } from '../components/ui/Btn'
 import { Card } from '../components/ui/Card'
 import { SectionHeader } from '../components/ui/SectionHeader'
+import { EmptyState } from '../components/ui/EmptyState'
 import type { Event, Machine, Ticket } from '../types/domain'
 
 export function TimelinePage({ events, tickets, machines }: { events: Event[]; tickets: Ticket[]; machines: Machine[] }) {

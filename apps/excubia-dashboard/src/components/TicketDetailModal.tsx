@@ -5,6 +5,8 @@ import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianG
 import { C, priorityColor, ticketStatusColor } from '../constants/colors'
 import { Badge } from './ui/Badge'
 import { Btn } from './ui/Btn'
+import { Card } from './ui/Card'
+import { Modal } from './ui/Modal'
 import { EmptyState } from './ui/EmptyState'
 import { api } from '../services/apiClient'
 import type { Ticket } from '../types/domain'

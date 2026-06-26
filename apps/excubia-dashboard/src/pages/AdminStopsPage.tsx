@@ -7,6 +7,7 @@ import { Input } from '../components/ui/Input'
 import { Modal } from '../components/ui/Modal'
 import { SectionHeader } from '../components/ui/SectionHeader'
 import { Select } from '../components/ui/Select'
+import { EmptyState } from '../components/ui/EmptyState'
 import { api } from '../services/apiClient'
 import type { Machine, PlannedStop } from '../types/domain'
 

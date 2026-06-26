@@ -5,6 +5,7 @@ import { Btn } from '../components/ui/Btn'
 import { Card } from '../components/ui/Card'
 import { EmptyState } from '../components/ui/EmptyState'
 import { SectionHeader } from '../components/ui/SectionHeader'
+import { Input } from '../components/ui/Input'
 import { api } from '../services/apiClient'
 
 export function SystemHealthPage() {

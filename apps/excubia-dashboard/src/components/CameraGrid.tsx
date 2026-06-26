@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { C } from '../constants/colors'
 import { Btn } from './ui/Btn'
+import { Badge } from './ui/Badge'
 import { Card } from './ui/Card'
 import { EmptyState } from './ui/EmptyState'
 

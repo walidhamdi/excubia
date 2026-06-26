@@ -1,0 +1,37 @@
+# Edge-context infrastructure for the Excubia Jetson runtime.
+#
+# Owns the MQTT broker that the edge publishes to and the backend subscribes
+# from. In production each Jetson runs its own broker locally; in dev (single
+# machine, no real Jetson) this compose file gives the same shape so the
+# backend can connect to mqtt://localhost:1883 unchanged.
+#
+# Bring up:
+#   cd apps/excubia-edge && docker compose up -d
+#
+# Configuration:
+#   - mosquitto.conf is mounted from this directory (read-only)
+#   - Anonymous access is allowed; this matches the historical Phase 0
+#     behavior. Production deployments should add password auth here.
+#
+# Backend wiring (in apps/excubia-server/.env):
+#   MQTT_BROKER_URL=mqtt://localhost:1883          # if running on same host
+#   MQTT_BROKER_URL=mqtt://<jetson-ip>:1883        # if the broker is on a Jetson
+#
+# Edge wiring (in apps/excubia-edge/.env or systemd EnvironmentFile):
+#   MQTT_HOST=localhost                            # default; edge runs alongside broker
+#   MQTT_PORT=1883
+
+services:
+  mqtt:
+    image: eclipse-mosquitto:2
+    container_name: excubia-mqtt
+    restart: always
+    ports:
+      - "${MOSQUITTO_PORT:-1883}:1883"
+      - "${MOSQUITTO_WS_PORT:-9001}:9001"
+    volumes:
+      - ./mosquitto.conf:/mosquitto/config/mosquitto.conf
+      - excubia_mqtt:/mosquitto/data
+
+volumes:
+  excubia_mqtt:

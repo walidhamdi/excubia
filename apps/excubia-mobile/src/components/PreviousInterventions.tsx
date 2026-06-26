@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { View, Text, ScrollView, TouchableOpacity, Image } from 'react-native'
 import { API } from '../../config'
 import { C } from '../constants/colors'
+import { AudioPlayer } from './AudioPlayer'
 
 export function PreviousInterventions({ errorCode, machineId, token }: { errorCode: string; machineId?: string; token: string }) {
   const [prevTickets, setPrevTickets] = useState<any[]>([])

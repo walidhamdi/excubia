@@ -76,6 +76,7 @@ def load_config():
     return {"name": "", "zone": "", "line": "", "brand": "", "type": "", "server": "", "mqtt_port": 1883, "sensors": ["current", "vibration", "tower", "vision"], "registered": False, "machine_id": ""}
 
 def save_config(cfg):
+    os.makedirs(os.path.dirname(str(CONFIG_FILE)) or ".", exist_ok=True)
     with open(CONFIG_FILE, "w") as f:
         json.dump(cfg, f, indent=2)
 

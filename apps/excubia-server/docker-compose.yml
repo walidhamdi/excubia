@@ -1,3 +1,20 @@
+# Server-context infrastructure for the Excubia NestJS backend.
+#
+# Owns the four stateful services the backend depends on directly:
+#   - db       (Postgres / TimescaleDB)   — Prisma target
+#   - redis    (Redis)                    — cache / session store
+#   - minio    (S3-compatible storage)    — file uploads (reports, audio)
+#   - grafana  (observability dashboard)  — backend metrics target
+#
+# MQTT is intentionally NOT in this file — it travels with the edge, since
+# every Jetson runs its own broker. See apps/excubia-edge/docker-compose.yml.
+#
+# Bring up:
+#   cd apps/excubia-server && docker compose up -d
+#
+# Env values are read from apps/excubia-server/.env. Defaults match the
+# DATABASE_URL / MINIO_* values in apps/excubia-server/.env.example.
+
 services:
   db:
     image: timescale/timescaledb:latest-pg16
@@ -11,6 +28,7 @@ services:
       - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - excubia_db:/var/lib/postgresql/data
+
   redis:
     image: redis:7-alpine
     container_name: excubia-redis
@@ -19,29 +37,21 @@ services:
       - "${REDIS_PORT:-6379}:6379"
     volumes:
       - excubia_redis:/data
-  mqtt:
-    image: eclipse-mosquitto:2
-    container_name: excubia-mqtt
-    restart: always
-    ports:
-      - "${MOSQUITTO_PORT:-1883}:1883"
-      - "${MOSQUITTO_WS_PORT:-9001}:9001"
-    volumes:
-      - ./mosquitto.conf:/mosquitto/config/mosquitto.conf
-      - excubia_mqtt:/mosquitto/data
+
   minio:
     image: minio/minio
     container_name: excubia-minio
     restart: always
     environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-excubia}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-excubia2026}
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-${MINIO_ACCESS_KEY:-excubia}}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-${MINIO_SECRET_KEY:-excubia2026}}
     ports:
       - "${MINIO_PORT:-9000}:9000"
       - "${MINIO_CONSOLE_PORT:-9090}:9090"
     command: server /data --console-address ":9090"
     volumes:
       - excubia_minio:/data
+
   grafana:
     image: grafana/grafana
     container_name: excubia-grafana
@@ -50,9 +60,9 @@ services:
       - "${GRAFANA_PORT:-3000}:3000"
     volumes:
       - excubia_grafana:/var/lib/grafana
+
 volumes:
   excubia_db:
   excubia_redis:
-  excubia_mqtt:
   excubia_minio:
   excubia_grafana:
