@@ -22,8 +22,14 @@ la décision suivante refait le même détour.
 | [escalation.md](escalation.md) | Règles d'escalade : niveaux, affichage en échelle, **matching à 8 paliers dont la machine**, couverture |
 | [sensors-and-faults.md](sensors-and-faults.md) | Seuils capteurs, épisodes de panne, **les trois verrous** qui bloquent la création d'ordre |
 | [machine-downtime.md](machine-downtime.md) | Temps d'arrêt : périodes d'état, précédence des motifs, question au technicien, reconstitution |
-| [domain-map.md](domain-map.md) | Carte du domaine — 19 domaines, dépendances, propriété |
+| [domain-map.md](domain-map.md) | Carte du domaine — 25 domaines, dépendances, propriété |
 | [engineering-rules.md](engineering-rules.md) | Règles d'ingénierie du projet |
+
+## Exploitation
+
+| Document | Contenu |
+|---|---|
+| [runbooks/demo.md](runbooks/demo.md) | La démonstration : le parcours, les comptes réels, et le diagnostic quand rien ne se passe — classé par fréquence |
 
 ## Historique — instantanés datés, non maintenus
 
@@ -48,9 +54,17 @@ jour ; ils servent de trace.
 - `apps/excubia-server/RUN.md` — démarrage du serveur
 - `apps/excubia-dashboard-ng/ARCHITECTURE.md` — la refonte Angular
 
+## Modèle & données
+
+| Document | Contenu |
+|---|---|
+| [ml-accuracy-report-v3-2026-09-20.md](ml-accuracy-report-v3-2026-09-20.md) | `v3-current-1m` : pourquoi aucun taux d'exactitude n'y figure, et ce qui le remplace |
+| [ml-readiness-review-2026-08-04.md](ml-readiness-review-2026-08-04.md) | Le schéma peut-il nourrir un détecteur ? Instantané daté — **voir son addendum** |
+
 ## Non indexés
 
-Ces fichiers vivent dans `/docs` sans être rattachés aux deux listes ci-dessus :
-[ml-readiness-review-2026-08-04.md](ml-readiness-review-2026-08-04.md)
-(instantané daté, à traiter comme l'historique), `architect agent.md` et
-`Capteur Ce qui est émis.txt` (notes de travail).
+Ces fichiers vivent dans `/docs` sans être rattachés aux listes ci-dessus :
+`architect agent.md` et `Capteur Ce qui est émis.txt` — notes de travail.
+
+`architect agent.md` contient des `<placeholders>` jamais remplis et renvoie à
+`docs/STATE.md`, qui n'existe pas.

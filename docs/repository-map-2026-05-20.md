@@ -1,5 +1,7 @@
 # EXCUBIA — Repository Map & Boundary Analysis
 
+> ⚠️ **Instantané daté — non maintenu.** Ce document décrit le projet à sa date. Pour l'état courant, voir [README.md](README.md).
+
 **Date:** 2026-05-20
 **Mode:** READ-ONLY analysis. No file moves, renames, or refactors performed.
 **Reference docs:** [engineering-rules.md](./engineering-rules.md), [audit-2026-05-20.md](./audit-2026-05-20.md)
@@ -99,15 +101,32 @@ Repository-separation readiness is **medium**: build isolation makes it mechanic
 | `dashboard/display.html` | **Referenced, missing** | `app.py` serves a route that reads `display.html`; file does not exist. Dead route. |
 | `sensors/` | _(missing)_ | README mentions it; folder does not exist |
 
-### 2.6 `deploy/` — unified Docker Compose (was `infra/`)
+### 2.6 Compose — un fichier par application
 
-Since 2026-07-20 the compose stack lives in `deploy/` at the repo root — a single file that boots infra + all 3 services (backend, frontend, edge). The previous per-repo split (`apps/excubia-*/docker-compose.yml`) and the older monolithic `infra/docker-compose.yml` have been consolidated here.
+> **Corrigé le 2026-09-21.** Cette section décrivait un `deploy/` à la racine
+> comme la disposition courante, alors que la §2.1 du même document dit — et
+> disait déjà — qu'il n'y a plus de `deploy/` ni d'`infra/` à la racine. Les
+> deux se contredisaient depuis le commit `2baa12f`, qui a corrigé la §2.1
+> sans toucher à celle-ci. **C'est la §2.1 qui a raison.**
+
+La consolidation dans un `deploy/` racine a bien eu lieu vers le 2026-07-20,
+puis a été **défaite** : chaque application porte de nouveau son propre
+`docker-compose.yml`. Les composes se rejoignent sur un réseau Docker externe
+partagé, `excubia-network`, ce qui leur permet de se résoudre par nom de
+service par-delà les fichiers — l'edge dit `MQTT_HOST=mosquitto` sans savoir
+où tourne le broker.
 
 | Path | Type | Notes |
 | --- | --- | --- |
-| `deploy/docker-compose.yml` | Compose | 6 services: `postgres` (TimescaleDB), `mosquitto`, `minio` (9000 S3 + 9001 console), `backend`, `frontend` (nginx :8088), `edge` |
-| `deploy/mosquitto.conf` | Config | Anonymous broker on 1883 + WS on 9001. Moved from the old `infra/` folder |
-| `deploy/.env.example` | Documentation | Compose env template. `JWT_SECRET`, ports, credentials |
+| `apps/excubia-server/docker-compose.yml` | Compose | 4 services : `postgres` (TimescaleDB), `mosquitto`, `minio`, `backend` |
+| `apps/excubia-server/deploy/mosquitto.conf` | Config | Broker anonyme 1883 + WS 9001 |
+| `apps/excubia-dashboard/docker-compose.yml` | Compose | `frontend` (nginx) |
+| `apps/excubia-edge/docker-compose.yml` | Compose | `edge` seul — **le broker n'est plus ici** |
+| `apps/excubia-ml/docker-compose.yml` | Compose | sidecar de scoring, délibérément hors du `depends_on` du backend |
+| `apps/*/.env.example` | Documentation | un par application |
+
+> `docker network create excubia-network` est requis une fois : les cinq
+> composes le déclarent `external`. `scripts/demo-up.sh` et `dev-up.sh` le font.
 
 **Explicitly not in this compose** (per audit finding BV-9):
 - `redis` — declared in backend `package.json` (`bullmq`) but zero code imports it. Would be dead infra.

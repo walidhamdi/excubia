@@ -1,5 +1,7 @@
 # Excubia — ML-readiness review du schéma (2026-08-04)
 
+> ⚠️ **Instantané daté — non maintenu.** Ce document décrit le projet à sa date. Pour l'état courant, voir [README.md](README.md).
+
 **Portée** : Excubia seul. Objectif : le schéma peut-il alimenter un détecteur
 d'anomalies non supervisé sur `current` / `vibration` / `tower`, puis un
 prédicteur supervisé ?
@@ -759,3 +761,87 @@ serving/inférence, versionnement des jeux de données.
 *Rapport en lecture seule. Aucune migration écrite, aucune instruction DDL
 exécutée. Les commandes de la Phase 2 sont des **illustrations de forme**, pas
 des scripts à lancer.*
+
+---
+
+# Addendum — 2026-09-21
+
+Réévaluation des quatre exigences, sept semaines après. Le corps du document
+n'est pas modifié : il décrit l'état au 2026-08-04, et sa valeur est d'être
+daté. Ce qui suit dit ce qui a bougé, et ce qui n'a pas bougé.
+
+La conclusion d'origine — *« Aucune des quatre exigences n'est MET »* — n'est
+plus exacte. **Deux sont satisfaites, une partiellement, une reste ouverte.**
+
+| # | Exigence | 2026-08-04 | 2026-09-21 |
+|---|---|---|---|
+| 1 | Télémétrie typée, cadence connue | PARTIEL | **PARTIEL** — voir ci-dessous |
+| 2 | Historique des régimes reconstructible | PARTIEL | **SATISFAIT** |
+| 3 | Épisodes de panne bornés et persistés | MANQUANT | **OUVERT** tel que spécifié, contourné ailleurs |
+| 4 | Fenêtres d'exclusion interrogeables | MANQUANT | **SATISFAIT autrement** |
+
+## 1 — Télémétrie : le grief d'indexation est levé, pas celui du typage
+
+`Event` **porte désormais `@@index([machineId, createdAt])`**. Le constat
+central du document — « pas d'index, donc Seq Scan à l'extraction » — ne tient
+plus, et c'était le plus coûteux des quatre.
+
+Ce qui reste vrai, mot pour mot : les valeurs vivent toujours dans `data Json`,
+il n'existe **pas** de modèle `SensorReading` typé, et **aucune hypertable**
+malgré TimescaleDB. `MlWindowScore` a été créé avec deux index et des
+commentaires qui planifient explicitement sa conversion en hypertable — la
+recommandation 1A a donc été adoptée pour les *scores*, pas pour les lectures
+brutes.
+
+## 2 — Historique des régimes : satisfait, par l'option 2C
+
+`MachineStateSpan` + `MachineStateCategory` + `StopReasonSource`, migration
+`20260907120000_machine_state_spans`, module `src/machine-state/`, et
+`prisma/backfill-state-spans.ts` qui rejoue les registres d'épisodes et d'état
+**comme classes pures** pour reconstituer le passé. C'est l'option 2C du
+document — *dériver ET historiser* — appliquée à la lettre. Écrit dans
+[machine-downtime.md](machine-downtime.md).
+
+## 3 — Épisodes de panne : ouvert tel que spécifié
+
+Il n'y a **pas** de table `FaultEpisode`, et `FaultEpisodeRegistry` est
+toujours un `new Map<string, Episode>()` en mémoire : redémarrer le serveur
+oublie les épisodes en cours.
+
+Mais l'exigence sous-jacente — un magasin d'étiquettes bornées dans le temps —
+est couverte autrement. `ValidationRequest` (migration `20260805090000`, soit
+**le lendemain de cette revue**) persiste `FaultType`, un couple
+`windowStart`/`windowEnd`, un déclencheur d'immuabilité
+`validationRequest_freezeSnapshot_trg`, et un index unique partiel garantissant
+un seul épisode ouvert par machine × métrique.
+
+**Conséquence pour le ML, et elle est concrète :** la seule vérité terrain
+durable du dépôt reste celle du simulateur, dans
+`apps/jetson-simulator/api/prisma/jetson-simulator.db` — 8 épisodes, qui sont
+l'origine des 107 fenêtres étiquetées de `datasets/v1`. Côté Excubia, rien
+d'équivalent n'existe encore.
+
+## 4 — Fenêtres d'exclusion : satisfait, mais pas par `MachineModeWindow`
+
+Pas de `MachineModeWindow`. À la place, `MachineStateSpan.category` porte
+`PLANNED_STOP`, `SLEEP` et `TELEMETRY_LOSS` comme catégories de première
+classe — des intervalles interrogeables, ce qui était l'exigence réelle. Le
+nom proposé n'a pas été retenu ; la propriété demandée l'est.
+
+## Deux erreurs de fait dans le corps du document
+
+- L'avertissement « la base vivante est **en retard de 3 migrations** » est
+  caduc : les trois sont appliquées, et douze autres ont suivi.
+- L'ADR final est toujours marqué **`proposé`, décideurs *(à compléter)***,
+  alors qu'une partie de ses décisions a été livrée. Un ADR non tranché dont
+  les décisions sont à moitié implémentées est pire que pas d'ADR : il laisse
+  croire que le choix reste ouvert.
+
+## Ce que la revue ne pouvait pas savoir
+
+Elle demandait *« ce schéma peut-il nourrir un modèle ? »*. La réponse est
+oui : le sidecar tourne, `MlWindowScore` se remplit. La question suivante —
+*« et le modèle sert-il à quelque chose ? »* — a depuis reçu une réponse
+mesurée, et elle est inconfortable. Voir
+[ml-accuracy-report-v3-2026-09-20.md](ml-accuracy-report-v3-2026-09-20.md) et
+les évaluations sur `datasets/v1`.

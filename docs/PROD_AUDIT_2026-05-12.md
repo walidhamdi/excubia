@@ -1,5 +1,7 @@
 # Audit pré-production Excubia — 2026-05-12
 
+> ⚠️ **Instantané daté — non maintenu.** Ce document décrit le projet à sa date. Pour l'état courant, voir [README.md](README.md).
+
 > Pilote 3 machines, hardware ~$4000, client payant. Audit basé sur la lecture du code, pas du README.
 
 ---

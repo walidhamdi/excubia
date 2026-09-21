@@ -1,7 +1,13 @@
 # EXCUBIA — Domain Map
 
-**Date:** 2026-05-20
+**Date:** 2026-05-20 · **corrections mesurées le 2026-09-21**
 **Mode:** READ-ONLY analysis. No code changes performed.
+
+> **Ce document a compté 19 domaines pendant quatre mois alors que le serveur
+> en portait six de plus** — dont la multi-tenance et le RBAC, que le reste de
+> `/docs` traite comme fondamentaux. Les six manquants sont ajoutés en D20–D25,
+> et les chemins morts sont corrigés en ligne. Les sections non annotées datent
+> toujours du 2026-05-20 : les lire avec cette date en tête.
 **Reference docs:** [engineering-rules.md](./engineering-rules.md), [audit-2026-05-20.md](./audit-2026-05-20.md), [repository-map-2026-05-20.md](./repository-map-2026-05-20.md)
 
 This document is the **authoritative domain reference** for Excubia. Where the audit answers *"what is wrong with file X"* and the repository map answers *"how is the codebase structured"*, this answers *"what are the business concerns this system models, and where does each one live."*
@@ -31,20 +37,38 @@ Use it before any refactor that touches business logic: open this file, find the
 | D5 | Repair Orders | server | **High** | **High** | Phase 4 (extract from MQTT) — rename **done** |
 | D6 | Escalation | server | **High** | **High** | Phase 4 (split) |
 | D7 | Reinforcement Requests | server (inside escalation module) | Medium | Low | Phase 4 (extract) |
-| D8 | Downtime Tracking | server (inside escalation module) | Medium | Medium | Phase 4 (extract) |
+| D8 | Downtime Tracking | server — **module `downtime/` dédié** | Medium | Medium | **extraction FAITE** |
 | D9 | Planned Stops | server (inside escalation module) | Low | Low | Phase 4 (extract) |
 | D10 | Sleep / Wake state machine | server (wake) + machines + dashboard + mobile + edge | **High** | Medium | Phase 4 |
-| D11 | Knowledge Base | server (knowledge) + tickets (write side) | Medium | Low | Phase 4 (decouple from tickets) |
+| D11 | Knowledge Base | server (knowledge) + **repair-orders** (write side) | Medium | Low | **découplage FAIT** — `KnowledgeBaseRecorder` |
 | D12 | Notifications & Real-time | server (events.gateway + empty notifications module) | Medium | Low | Phase 5 (rename + populate) |
 | D13 | Vision & Cameras | edge (capture + OCR) + dashboard + mobile (viewers) | **High** | Medium | Phase 5 (proxy via backend?) |
 | D14 | Analytics & Reporting | server | Medium | Medium | Phase 4 (push aggregates to SQL) |
-| D15 | Media Storage | server (upload) → MinIO; consumers: tickets, repair reports | Low | Low | unchanged |
+| D15 | Media Storage | server (upload) → MinIO; consommateurs : **repair-orders**, rapports | Low | Low | unchanged |
 | D16 | Edge Provisioning | edge (config.html + FastAPI) + server (machines/register) | Medium | Low | Phase 6 |
 | D17 | MQTT Gateway (boundary adapter) | server (mqtt-gateway) | **High** | **High** | Phase 4 (thin out) + Phase 7 |
 | D18 | Platform Settings & System Health | server (Setting + analytics health) + edge (JetsonHeartbeat producer) | Low | Low | Phase 8 |
 | D19 | Labeling / Validation Requests | server (`validation/`) + repair-orders (v2 write side) + mobile | Medium | **High** | new since 2026-08 |
 
 > Domains D6–D10 share a NestJS module (`escalation/`) plus parts of `machines/`. They are listed separately because they have **distinct data models and distinct ownership in the schema**. Splitting them is Phase 4.
+
+### Domaines absents de la version du 2026-05-20
+
+Six modules du serveur n'avaient **aucune entrée**. Les deux premiers portent
+l'isolation et les droits de toute la plateforme.
+
+| # | Domain | Ownership | Coupling | Complexity | Notes |
+| --- | --- | --- | --- | --- | --- |
+| D20 | Multi-tenance (sociétés) | server (`companies/`) | **High** | Medium | `Company`, `DataScope`, `TenantPrisma`. Substrat de tout le reste — voir [multi-tenant.md](multi-tenant.md) |
+| D21 | RBAC (rôles & permissions) | server (`rbac/`) | **High** | **High** | `AccessRole`, `RoleAuditLog`, catalogue, `assertEveryRouteMapped` au démarrage — voir [rbac.md](rbac.md) |
+| D22 | Scoring ML | server (`ml/`, `ml-metrics/`) + `apps/excubia-ml` | Medium | **High** | `MlBaseline`, `MlWindowScore`, fenêtrage 60 s/10 s, sidecar FastAPI. **Aucun endpoint n'expose les scores** |
+| D23 | Périodes d'état machine | server (`machine-state/`) | Medium | Medium | `MachineStateSpan`, `MachineStateCategory` — voir [machine-downtime.md](machine-downtime.md) |
+| D24 | Motifs d'arrêt | server (`stop-reason/`) | Low | Low | `StopReasonSource`, précédence des motifs |
+| D25 | Compétences | server (`skills/`) | Low | Low | Affectation technicien ↔ compétence |
+
+**Total : 25 domaines**, pour 25 répertoires sous `apps/excubia-server/src/`
+(dont `common`, `config`, `prisma`, qui ne sont pas des domaines métier), plus
+`jetsons/` dont la propriété reste écartelée entre D16 et D18.
 
 ---
 
@@ -59,14 +83,14 @@ Use it before any refactor that touches business logic: open this file, find the
   - `apps/excubia-server/src/config/configuration.ts` (`jwt.secret`, `jwt.expiresIn`)
   - `apps/excubia-server/prisma/schema.prisma` — `User.password`
   - Client side: `dashboard/src/App.tsx` (`localStorage` JWT), `mobile/App.tsx` (in-RAM `useState` JWT)
-- **Data model:** `User.password` only; no separate session table.
+- **Data model:** `User.password`, plus **`RefreshToken` et `AuthAuditLog`** (migration `20260804120000_auth_sessions`). L'affirmation « aucune table de session » date d'avant le durcissement : les refresh tokens sont stockés hachés, révocables, avec famille et détection de réutilisation.
 - **Dependencies:**
   - Reads: `User` (D2).
   - Writes: nothing (token is stateless JWT).
   - Consumed by: every other domain (every authenticated endpoint).
 - **Coupling level:** **Low** (only depends on D2 Users).
-- **Complexity level:** **Low** — 1 controller, 1 service, 2 endpoints.
-- **Known issues (audit):** C1 (plaintext password compare), C2 (JWT secret was hardcoded — Phase 0 moved to env).
+- **Complexity level:** **Medium** — 1 contrôleur, **7 endpoints** : `login`, `refresh`, `logout`, `logout-all`, `change-password`, `me`, `verify-password`.
+- **Known issues (audit):** **C1 et C2 sont RÉSOLUS.** bcrypt de bout en bout avec `DUMMY_HASH` contre l'attaque temporelle et remontée de coût via `needsRehash` ; secret lu par `configService`, avec `issuer`/`audience` exigés à la vérification.
 - **Future repo ownership:** `excubia-server` (primary). Clients depend on the JWT shape only; that goes into `packages/shared-types/auth.ts` in Phase 3 if needed.
 
 ### D2 — Users (Technicians)
@@ -75,7 +99,7 @@ Use it before any refactor that touches business logic: open this file, find the
 - **Ownership:** server.
 - **Files involved:**
   - `apps/excubia-server/src/users/` — `users.controller.ts`, `users.module.ts`, `users.service.ts`
-  - `apps/excubia-server/prisma/schema.prisma` — `User`, `Role` enum (`ADMIN | SUPERVISOR | CONTROLLER | TECHNICIAN`)
+  - `apps/excubia-server/prisma/schema.prisma` — `User`, enum `Role` (**`SUPER_ADMIN | CLIENT_ADMIN | SUPERVISOR | CONTROLLER | TECHNICIAN`** — `ADMIN` a été scindé par le lot multi-tenant ; `SUPERVISOR` et `CONTROLLER` ne sont plus que de la sémantique d'interface)
   - Client side: `dashboard/src/App.tsx:32` (`type User`), `mobile/App.tsx:13` (`type User`)
 - **Data model:** `User { id, name, email, password, role, zone, skills[] }`.
 - **Dependencies:**
@@ -92,7 +116,7 @@ Use it before any refactor that touches business logic: open this file, find the
 - **Files involved:**
   - `apps/excubia-server/src/machines/` (4 files, ~280 LOC service)
   - `apps/excubia-server/prisma/schema.prisma` — `Machine`, `MachineStatus`, `LearningMode`, `WakeMode`, `WakeMethod`, `SleepSource`
-  - Edge consumer: `apps/excubia-edge/dashboard/app.py` (`GET /machines`, `POST /machines/register`)
+  - Edge consumer: `apps/excubia-edge/excubia_edge/app.py` (`GET /machines`, `POST /machines/register`)
   - Frontend consumers: `dashboard/src/App.tsx:11` (`type Machine`), `mobile/App.tsx:14` (`type Machine`)
 - **Data model (the big one):** `Machine { id, name, brand, type, zone, line, status, config:Json, learningMode, shadowStartedAt, shadowEventsCount, sleepMode, sleepReason, sleepStartedAt, sleepExpectedEndAt, sleepSource, wakeMode, wakePendingSince, wakeMethod }`. **5 sub-concerns blended into one row.**
 - **Dependencies:**
@@ -110,7 +134,7 @@ Use it before any refactor that touches business logic: open this file, find the
 - **Files involved:**
   - server: `src/events/{events.controller.ts, events.module.ts, events.service.ts}`, `src/mqtt-gateway/mqtt-gateway.service.ts` (the ingester)
   - schema: `Event { id, machineId, sensorType, data:Json, severity, createdAt }`, `SensorType` enum (10 variants: `CURRENT, VIBRATION, TOWER, VISION, TEMPERATURE, FORCE, THERMAL_CAM, MOTION_CAM, HUMIDITY, PRESSURE`)
-  - edge: `apps/excubia-edge/dashboard/app.py` (publishes `excubia/machines/{name}/vision` + heartbeat — but **only vision is implemented in the committed code**; current/vibration/tower publishers live outside this repo, presumably on the missing `apps/excubia-edge/sensors/`)
+  - edge: `apps/excubia-edge/excubia_edge/app.py` (publishes `excubia/machines/{name}/vision` + heartbeat — but **only vision is implemented in the committed code**; current/vibration/tower publishers live outside this repo, presumably on the missing `apps/excubia-edge/sensors/`)
   - dashboard: `App.tsx:40` (`type Event`), `App.tsx:371` (`socket.on('event:new')`)
 - **Dependencies:** D3 Machines (every event joins to a machine).
 - **Coupling level:** **Medium** — feeds D5, D6, D14.
@@ -123,7 +147,8 @@ Use it before any refactor that touches business logic: open this file, find the
 - **Purpose:** Model a single repair task: who accepted it, who actually fixed it, what was wrong, what was done, what was learned. The center of the operational workflow.
 - **Ownership:** server.
 - **Files involved:**
-  - server: `src/repair-orders/` (9 files). The `src/tickets/` module **no longer exists** — the rename (audit C3) is done. `legacy-tickets.controller.ts` keeps `/tickets` answering for older mobile builds.
+  - server: `src/repair-orders/` (9 files). The `src/tickets/` module **no longer exists** — the rename (audit C3) is done. `legacy-tickets.controller.ts` keeps `/tickets` answering.
+    **Son commentaire dit qu'il pourra être supprimé « une fois les clients passés » ; ce n'est pas près d'arriver** : le tableau de bord ET le mobile appellent encore `/tickets` presque partout — seul `GroupedOrdersTable` utilise `/repair-orders`. Les identifiants de permission restent `ticket:*` et la passerelle émet les deux préfixes.
   - schema `RepairOrder { id, machineId, eventId, status, priority, description, errorCode, userId, report, reportImages[], reportAudio, actionTaken, rootCause, partsUsed[], acceptedByUserId, acceptedAt, resolvedByUserId, resolvedAt, verifiedAt, closedAt, reopenedAt, reopenReason, verificationStatus, verificationDetails:Json, observationEndAt, inconsistencyDetected, inconsistencyDetails, sensorSnapshot:Json, feedbackType, feedbackSubcategory, feedbackComment, feedbackBy, feedbackAt, createdAt, updatedAt }`
   - schema enums: `RepairOrderStatus`, `RepairOrderPriority`, `FeedbackType`
 - **Three distinct people, three columns —** this is the part most easily got wrong:
@@ -171,10 +196,12 @@ Use it before any refactor that touches business logic: open this file, find the
 ### D8 — Downtime Tracking
 
 - **Purpose:** Detect machines that have been in `ERROR` / down state for more than a threshold and raise alerts at increasing severities.
-- **Ownership:** server. **Currently inside the escalation module.**
+- **Ownership:** server — **module `src/downtime/` dédié depuis 2026-09. L'extraction prévue en Phase 4 est faite.**
 - **Files involved:**
-  - `src/escalation/escalation.service.ts:174-231` (~57 LOC)
-  - schema: `DowntimeAlert`, `DowntimeThreshold`
+  - `src/downtime/` — contrôleur + service, 3 routes : `GET /downtime/summary`, `/downtime/spans`, `/downtime/machines/:id/current`
+  - `src/escalation/downtime-alerts.service.ts` — le volet alertes, resté côté escalade
+  - schema: `DowntimeAlert`, `DowntimeThreshold`, et **`MachineStateSpan`** (voir D23)
+  - (avant : `src/escalation/escalation.service.ts:174-231`, ~57 lignes)
 - **Dependencies:** D3 Machines, D5 Repair Order, D9 Planned Stops (`isPlannedStop()` suppresses the alert when scheduled).
 - **Coupling level:** **Medium**.
 - **Complexity level:** **Medium** — multi-threshold logic + planned-stop suppression.
@@ -216,7 +243,7 @@ Use it before any refactor that touches business logic: open this file, find the
 - **Files involved:**
   - `src/knowledge/` (4 files, 127 LOC service)
   - schema: `KnowledgeBase { errorCode, machineType, brand, title, body, occurrences, … }`
-  - Cross-domain writer: `src/tickets/tickets.service.ts:83-114` auto-creates/increments KB entries on ticket resolution
+  - Cross-domain writer: `src/repair-orders/knowledge-base-recorder.ts` — **l'inversion prévue en Phase 4 est faite.** Ce n'est plus le service d'ordres qui écrit dans la base de connaissances : `KnowledgeBaseRecorder` est injecté dans `repair-orders.module.ts` et porte l'écriture. (Avant : `src/tickets/tickets.service.ts:83-114`, chemin qui n'existe plus.)
   - dashboard: `App.tsx:52` (`type KnowledgeEntry`), admin knowledge UI
   - mobile: `KnowledgeGuide` component fetches by errorCode (`App.tsx:933-1025`)
 - **Dependencies:**
@@ -246,7 +273,7 @@ Use it before any refactor that touches business logic: open this file, find the
 - **Purpose:** Capture live video + still frames from USB cameras on each Jetson; run OCR over a "screen" camera to detect machine error codes; expose feeds to dashboard and mobile.
 - **Ownership:** **edge** (capture + OCR + MJPEG); **dashboard** + **mobile** (viewers).
 - **Files involved:**
-  - edge: `dashboard/camera_stream.py` (OpenCV `CameraStream` class), `dashboard/app.py:544-662` AND `:701-819` (`ocr_worker` — **duplicated**), `dashboard/app.py:370-376` (`/video` MJPEG route), `/api/cameras` endpoints
+  - edge: `excubia_edge/camera_stream.py` (OpenCV `CameraStream` class), `excubia_edge/app.py:544-662` AND `:701-819` (`ocr_worker` — **duplicated**), `excubia_edge/app.py:370-376` (`/video` MJPEG route), `/api/cameras` endpoints
   - dashboard: `CameraGrid` component (`App.tsx:3407`) directly fetches `http://${jetsonIp}:8080/api/cameras`
   - mobile: `CameraScreen` (`App.tsx:816-931`) builds the same URL pattern
 - **Dependencies:** D3 Machines (`Machine.config.jetsonIp` is the camera-host indirection), D4 Diagnostics (OCR results publish as `vision` MQTT events).
@@ -276,7 +303,7 @@ Use it before any refactor that touches business logic: open this file, find the
 - **Files involved:**
   - `src/upload/{upload.controller.ts, upload.module.ts, upload.service.ts}` (~52 LOC service)
   - `apps/excubia-server/src/config/configuration.ts` — `minio.*`
-  - infra: `deploy/docker-compose.yml` — `minio` service
+  - infra: `apps/excubia-server/docker-compose.yml` — service `minio`
 - **Data flow:** mobile/dashboard upload base64 → server proxies to MinIO → returns `${publicUrl}/${bucket}/${path}`.
 - **Dependencies:** D5 Repair Orders (`Ticket.photoUrl`, `Ticket.audioUrl`).
 - **Coupling level:** **Low** — clean infrastructure adapter.
@@ -288,7 +315,7 @@ Use it before any refactor that touches business logic: open this file, find the
 - **Purpose:** Get a fresh Jetson from "blank" to "registered as a known machine and publishing sensor data." Provides the local web UI for the on-site technician to configure the device.
 - **Ownership:** **edge** (UI + local config) + **server** (`/machines/register` endpoint receives it).
 - **Files involved:**
-  - edge: `dashboard/config.html` (838 LOC HTML+JS form), `dashboard/app.py` routes (`/api/{config,register,scan/hardware,cameras,network,system}`)
+  - edge: `excubia_edge/ui/config.html` (838 LOC HTML+JS form), `excubia_edge/app.py` routes (`/api/{config,register,scan/hardware,cameras,network,system}`)
   - server: `src/machines/machines.controller.ts:44` (`register()`), `machines.service.ts:43-79`
   - schema: `Machine.config` JSON (jetsonIp, sensors, registeredAt)
 - **Dependencies:** D3 Machines (target row), D17 MQTT broker for connectivity test.
@@ -316,7 +343,7 @@ Use it before any refactor that touches business logic: open this file, find the
 - **Ownership:** server (storage + read API) + edge (heartbeat producer).
 - **Files involved:**
   - server: schema `Setting { key, value }`, schema `JetsonHeartbeat`, `src/analytics/analytics.service.ts:15-26` (health endpoint), `src/mqtt-gateway/mqtt-gateway.service.ts:421-460` (heartbeat ingest)
-  - edge: `apps/excubia-edge/dashboard/app.py:855-939` (heartbeat publisher, 30s cadence)
+  - edge: `apps/excubia-edge/excubia_edge/app.py:855-939` (heartbeat publisher, 30s cadence)
   - dashboard: `SystemHealthPage` (`App.tsx:4313+`)
 - **Dependencies:** D3 Machines.
 - **Coupling level:** **Low** — minimal surface.
@@ -424,7 +451,7 @@ To keep this map honest, here is what was intentionally excluded:
 | `config/`, `common/`, `app-logger.ts` | Infrastructure / cross-cutting platform code. Not a business concern. |
 | Prisma migrations | Schema evolution; supports every domain but owns none. |
 | Tests scaffold (`test/app.e2e-spec.ts`) | Default Nest placeholder. |
-| `deploy/docker-compose.yml`, `mosquitto.conf` | Deployment infra. Domain-neutral. |
+| `apps/*/docker-compose.yml`, `apps/excubia-server/deploy/mosquitto.conf` | Infra de déploiement, un compose par application. Domain-neutral. |
 | `scripts/start-*.sh` | Developer ergonomics. |
 | `docs/` | Documentation. |
 | `.github/workflows/ci.yml` | Build verification. |

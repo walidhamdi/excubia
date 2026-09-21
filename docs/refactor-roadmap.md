@@ -1,5 +1,7 @@
 # EXCUBIA — Refactor Roadmap (Repository-Separation Focused)
 
+> ⚠️ **Instantané daté — non maintenu.** Ce document décrit le projet à sa date. Pour l'état courant, voir [README.md](README.md).
+
 **Date:** 2026-05-20
 **Mode:** READ-ONLY — no code changes performed by this document.
 **Reference docs:** [engineering-rules.md](./engineering-rules.md), [audit-2026-05-20.md](./audit-2026-05-20.md), [domain-map.md](./domain-map.md), [repository-separation-plan.md](./repository-separation-plan.md)

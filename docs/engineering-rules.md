@@ -5,7 +5,8 @@
 
 **Scope:** `excubia-server` (NestJS), `excubia-dashboard` (React + Vite), `excubia-mobile` (React Native / Expo), `excubia-edge` (FastAPI / Python).
 
-**Status:** Active — Last reviewed 2026-05-20
+**Status:** Active — règles revues 2026-05-20, **registre des constats
+réévalué le 2026-09-21** (§ blocants de production ci-dessous)
 
 ---
 
@@ -382,19 +383,25 @@ A full audit was conducted on 2026-05-20. Detailed findings, severity, and the r
 
 #### Production blockers (Critical)
 
-| # | File / Scope | Rule | Issue |
-| --- | --- | --- | --- |
-| C1 | `excubia-server/src/auth/auth.service.ts:15` | security floor | Plaintext password comparison |
-| C2 | `excubia-server/src/auth/auth.module.ts:9` | §10 (env vars) | JWT signing secret hardcoded |
-| C3 | `excubia-server/src/tickets/` + dashboard + mobile | §1.3 | `ticket` used instead of canonical `repairOrder` |
-| C4 | `excubia-server/src/escalation/escalation.service.ts` (465 LOC) | §6.2 | One service mixes 9 sub-domains |
-| C5 | `excubia-server/src/mqtt-gateway/mqtt-gateway.service.ts` (460 LOC) | §6.4 | Ticket-creation business logic inside an MQTT handler |
-| C6 | `excubia-dashboard/src/App.tsx` (5053 LOC) | §5.3 | Entire dashboard in one file |
-| C7 | `excubia-dashboard/src/` | §5.2 | No `components/ hooks/ services/ pages/ types/ constants/` folders |
-| C8 | `excubia-mobile/App.tsx` (1316 LOC) | §5.3 | Entire mobile app in one file |
-| C9 | `excubia-mobile/App.tsx:7,84` | §10 + security | Hardcoded API URL + JWT in `useState` (lost on cold start) |
-| C10 | `scripts/start-excubia.sh`, server MQTT URL | §8 (architecture) | Hardcoded single Jetson IP — blocks multi-Jetson scale |
-| C11 | repo-wide (8+ sites) | §10 | Secrets and URLs hardcoded; no `.env.example` anywhere |
+> **Réévalué le 2026-09-21, mesures à l'appui.** Ce tableau est resté seize
+> semaines dans la « référence courante » en affirmant que trois bugs corrigés
+> bloquaient la production. Un document de référence qui décrit des problèmes
+> résolus coûte plus cher qu'un document absent : on cesse de le lire, donc on
+> cesse aussi de lire ce qu'il dit de vrai. **Sept des onze sont résolus.**
+
+| # | Portée | Règle | Constat | État (2026-09-21) |
+| --- | --- | --- | --- | --- |
+| C1 | `auth.service.ts` | security floor | Comparaison de mot de passe en clair | **RÉSOLU** — bcrypt de bout en bout, `DUMMY_HASH` contre l'attaque temporelle, remontée de coût via `needsRehash` |
+| C2 | `auth.module.ts` | §10 | Secret JWT codé en dur | **RÉSOLU** — `configService.get('jwt.secret')`, plus `issuer`/`audience` exigés à la vérification |
+| C3 | `src/tickets/` + clients | §1.3 | `ticket` au lieu de `repairOrder` | **RÉSOLU** — `src/repair-orders/`. Subsistent volontairement : le contrôleur `/tickets` de compatibilité, les identifiants `ticket:*` et la double émission socket |
+| C4 | `escalation.service.ts` | §6.2 | Un service pour 9 sous-domaines | **OUVERT** — 554 lignes, *plus* qu'aux 465 du constat. Le temps d'arrêt a bien été extrait vers `src/downtime/` ; le reste non |
+| C5 | `mqtt-gateway.service.ts` | §6.4 | Création d'ordre dans un gestionnaire MQTT | **OUVERT** — 801 lignes. `createAutoTicket` y est toujours |
+| C6 | `dashboard/src/App.tsx` | §5.3 | Tout le tableau de bord en un fichier | **RÉSOLU** — 891 lignes contre 5 053, soit −82 % |
+| C7 | `dashboard/src/` | §5.2 | Pas de découpage en dossiers | **RÉSOLU** — `components/ pages/ services/ types/ constants/ contexts/ utils/` (pas de `hooks/` : les hooks vivent dans `contexts/`) |
+| C8 | `mobile/App.tsx` | §5.3 | Toute l'app mobile en un fichier | **RÉSOLU** — 133 lignes contre 1 316 |
+| C9 | `mobile/App.tsx:7,84` | §10 + sécurité | URL codée en dur + JWT dans `useState` | **RÉSOLU en partie** — l'URL vient de `EXPO_PUBLIC_API_URL`. La session reste **en mémoire, et c'est assumé** : un jeton jamais écrit sur disque ne peut pas y être volé ; le coût est une reconnexion au démarrage à froid |
+| C10 | MQTT, scripts | §8 | IP Jetson unique codée en dur | **RÉSOLU en partie** — le défaut MQTT est `localhost`, `start-excubia.sh` ne tunnelle plus. Le serveur reste mono-broker |
+| C11 | dépôt entier | §10 | Secrets codés en dur, aucun `.env.example` | **RÉSOLU** — six `.env.example`, et `env.validation.ts` refuse le démarrage sur configuration invalide |
 
 #### Top high-severity hotspots
 
@@ -422,12 +429,12 @@ A full audit was conducted on 2026-05-20. Detailed findings, severity, and the r
 
 > Each phase is independently shippable. Do not start phase N+1 until phase N is committed.
 
-1. **Phase 0 — Safety net:** `.env.example`, `@nestjs/config`, `Logger`, basic CI. No behavior change.
-2. **Phase 1 — Security floor:** fix auth (C1, C2), secure token storage in frontends, tighten edge CORS.
-3. **Phase 2 — Domain vocabulary:** rename `tickets` → `repairOrders` everywhere (C3) *before* extracting shared types.
+1. ~~**Phase 0 — Safety net**~~ — **FAITE.** `.env.example`, `@nestjs/config`, `Logger`, CI.
+2. ~~**Phase 1 — Security floor**~~ — **FAITE.** C1 et C2 corrigés, access/refresh avec rotation et détection de vol, verrouillage après échecs.
+3. ~~**Phase 2 — Domain vocabulary**~~ — **FAITE.** C3 corrigé.
 4. **Phase 3 — Shared layer:** `packages/shared-types/` for domain types + MQTT topic constants + enums.
 5. **Phase 4 — Backend de-monolithing:** DTOs + validation everywhere; split `escalation` and `mqtt-gateway` services (C4, C5); centralize crons.
-6. **Phase 5 — Frontend de-monolithing:** create `src/{components, hooks, services, pages, …}/`; extract pages; React Query for server state; React Router; mobile same treatment (C6, C7, C8).
+6. **Phase 5 — Frontend de-monolithing:** *largement faite* — C6, C7 et C8 corrigés, React Router en place. Restent React Query pour l'état serveur, et une vraie navigation côté mobile (`App.tsx` est encore un `switch` sur `useState`).
 7. **Phase 6 — Edge cleanup:** delete duplicated worker; package layout; locks; type hints.
 8. **Phase 7 — Scalability:** multi-Jetson broker topology; Redis-backed locks; zone-scoped WS; KB caching.
 9. **Phase 8 — Hygiene:** tests, OpenAPI, runbooks, doc cleanup.
@@ -435,7 +442,7 @@ A full audit was conducted on 2026-05-20. Detailed findings, severity, and the r
 #### What NOT to do (anti-patterns to avoid during refactor)
 
 - Don't rewrite the dashboard atomically — extract incrementally after shared types exist.
-- Don't rename `tickets` → `repair-orders` before phase 3 — you'll do it twice.
+- ~~Don't rename `tickets` → `repair-orders` before phase 3~~ — sans objet : la phase 2 est faite, et le renommage n'a eu lieu qu'une fois.
 - Don't introduce a global state store (Redux / Zustand) before solving server state with a query library.
 - Don't introduce microservices, CQRS, or hexagonal architecture — keep the modular monolith.
 - Don't sweep `any` in `analytics.service.ts` while the in-memory aggregation is still there — replace the aggregation first.

@@ -1,5 +1,7 @@
 # EXCUBIA — Analyse approfondie du projet
 
+> ⚠️ **Instantané daté — non maintenu.** Ce document décrit le projet à sa date. Pour l'état courant, voir [README.md](README.md).
+
 > Analyse réalisée le **2026-05-12** par Claude Code (sans aucune modification, uniquement de la lecture).
 > Auteur : Hamdi (FIXTRONIX, Tunisie). Périmètre : `\\wsl.localhost\Ubuntu\home\hamdi\excubia`.
 
