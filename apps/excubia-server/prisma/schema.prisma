@@ -1,5 +1,6 @@
 generator client {
-  provider = "prisma-client-js"
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
 }
 
 datasource db {
@@ -8,34 +9,38 @@ datasource db {
 }
 
 enum Role {
-  ADMIN
-  SUPERVISOR
-  CONTROLLER
-  TECHNICIAN
+  SUPER_ADMIN // Proprietaire plateforme — companyId = null, voit toutes les societes
+  CLIENT_ADMIN // Compte « usine » — remplace l'ancien ADMIN
+  SUPERVISOR // Conserve — semantique UI seulement
+  CONTROLLER // Conserve — semantique UI seulement
+  TECHNICIAN // Existant — assignable aux machines
 }
 
 enum LearningMode {
-  SHADOW       // Phase rodage silencieux : observe seulement
-  VALIDATION   // 7 jours apres SHADOW : alertes en attente validation tech
-  ACTIVE       // Mode normal : alertes + escalade
+  SHADOW // Phase rodage silencieux : observe seulement
+  VALIDATION // 7 jours apres SHADOW : alertes en attente validation tech
+  ACTIVE // Mode normal : alertes + escalade
 }
+
 enum WakeMode {
-  NONE         // Pas de réveil en cours
-  PENDING      // Durée écoulée, fenêtre validation 15min en cours
-  DONE         // Réveillée, en stabilisation
+  NONE // Pas de réveil en cours
+  PENDING // Durée écoulée, fenêtre validation 15min en cours
+  DONE // Réveillée, en stabilisation
 }
+
 enum WakeMethod {
-  ADMIN_DASHBOARD   // Admin a cliqué Réveiller depuis le dashboard
-  TECH_JETSON       // Tech a réveillé depuis le Jetson sur place
-  TECH_MOBILE       // Tech a réveillé depuis l'app mobile
-  AUTO_TIMEOUT      // Personne n'a répondu dans la fenêtre 15min
-  AUTO_ACTIVITY     // Réveil auto sur détection capteur (Phase 2)
-  ADMIN_EXTEND      // Admin a snoozé (+30min/+1h) — pas un vrai wake
+  ADMIN_DASHBOARD // Admin a cliqué Réveiller depuis le dashboard
+  TECH_JETSON // Tech a réveillé depuis le Jetson sur place
+  TECH_MOBILE // Tech a réveillé depuis l'app mobile
+  AUTO_TIMEOUT // Personne n'a répondu dans la fenêtre 15min
+  AUTO_ACTIVITY // Réveil auto sur détection capteur (Phase 2)
+  ADMIN_EXTEND // Admin a snoozé (+30min/+1h) — pas un vrai wake
 }
+
 enum SleepSource {
-  ADMIN_DASHBOARD   // Admin a activé sleep depuis le dashboard
-  TECH_JETSON       // Tech a activé sleep depuis le Jetson
-  TECH_MOBILE       // Tech a activé sleep depuis l'app mobile
+  ADMIN_DASHBOARD // Admin a activé sleep depuis le dashboard
+  TECH_JETSON // Tech a activé sleep depuis le Jetson
+  TECH_MOBILE // Tech a activé sleep depuis l'app mobile
 }
 
 enum MachineStatus {
@@ -61,15 +66,44 @@ enum SensorType {
   SPEED
   SOUND
   CUSTOM
+  /// Decision combinee du boitier (`handleFusionEvent`). Membre a part entiere
+  /// et non un alias de VISION : la cle du registre d'episodes est
+  /// `machineId:FUSION`, donc partager `VISION` ferait qu'un episode de fusion
+  /// et un episode de vision se masqueraient l'un l'autre.
+  ///
+  /// Ajoute EN FIN d'enum : l'ordre d'un enum ne compte que pour les
+  /// comparaisons ordonnees, et `SensorType` n'est jamais ordonne. Garder le
+  /// meme ordre ici et dans le SQL evite toute derive.
+  FUSION
+
+  /// Episodes ouverts par le MODELE, distincts de ceux du detecteur a seuils.
+  ///
+  /// Meme raison que FUSION, et elle est structurelle : la cle du registre
+  /// d'episodes est `machineId:metrique`. Reutiliser `CURRENT` ferait qu'un
+  /// episode ML et un episode « 9 A depasses » se masqueraient mutuellement —
+  /// exactement ce qu'on veut pouvoir COMPARER pendant la phase SHADOW.
+  ML_CURRENT
+
+  /// La question « pourquoi la machine s'est-elle arretee ? », posee sur une
+  /// periode d'arret et non sur un capteur.
+  ///
+  /// Troisieme application de la meme regle, et ici elle achete une propriete
+  /// qu'aucune autre solution ne donne : l'index partiel
+  /// `ValidationRequest_open_episode_key` porte sur `(machineId, metric)` et ne
+  /// discrimine PAS `kind`. Avec une metrique qui lui est propre, une question
+  /// d'arret ne peut structurellement pas entrer en collision avec une question
+  /// de panne — sans toucher a un index vivant, et sans affaiblir la garantie
+  /// d'unicite qui protege les etiquettes FAULT_REAL.
+  MACHINE_STATE
 }
 
 enum FeedbackType {
-  TRUE_POSITIVE          // Vraie panne confirmée
-  FALSE_POSITIVE_SENSOR  // Faux positif - capteur défaillant
-  FALSE_POSITIVE_STOP    // Faux positif - arrêt non déclaré
-  FALSE_POSITIVE_ENV     // Faux positif - environnement (caillou, choc...)
-  FALSE_POSITIVE_OTHER   // Faux positif - autre
-  PREVENTIVE             // Maintenance préventive (pas vraiment une panne)
+  TRUE_POSITIVE // Vraie panne confirmée
+  FALSE_POSITIVE_SENSOR // Faux positif - capteur défaillant
+  FALSE_POSITIVE_STOP // Faux positif - arrêt non déclaré
+  FALSE_POSITIVE_ENV // Faux positif - environnement (caillou, choc...)
+  FALSE_POSITIVE_OTHER // Faux positif - autre
+  PREVENTIVE // Maintenance préventive (pas vraiment une panne)
 }
 
 enum RepairOrderStatus {
@@ -107,21 +141,92 @@ enum PlannedStopType {
   CUSTOM
 }
 
-model User {
-  id        String   @id @default(uuid())
+/// Tenant racine. Cree uniquement par un SUPER_ADMIN.
+model Company {
+  id                 String              @id @default(uuid())
+  name               String
+  slug               String              @unique // futur ACL MQTT : excubia/{slug}/…
+  enrollmentToken    String              @default(uuid()) // exige par POST /machines/register
+  isActive           Boolean             @default(true)
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+  users              User[]
+  zones              Zone[]
+  machines           Machine[]
+  jetsons            Jetson[]
+  escalationRules    EscalationRule[]
+  jetsonAssignments  JetsonAssignment[]
+  downtimeThresholds DowntimeThreshold[]
+  knowledgeBases     KnowledgeBase[]
+  settings           Setting[]
+  roles              AccessRole[]
+  validationRequests ValidationRequest[]
+  machineStateSpans  MachineStateSpan[]
+}
+
+/// Zone d'usine. Promue depuis le libelle texte libre Machine.zone.
+model Zone {
+  id        String    @id @default(uuid())
   name      String
-  email     String   @unique
-  phone     String?
-  password  String
-  role      Role     @default(TECHNICIAN)
-  zone      String?
-  skills    String[]
-  isActive  Boolean  @default(true)
-  createdAt DateTime @default(now())
-  assignedTickets            RepairOrder[]            @relation("AssignedTickets")
-  reinforcementsSent         ReinforcementRequest[]   @relation("RequestedBy")
-  reinforcementsReceived     ReinforcementRequest[]   @relation("RequestedTo")
-  escalationNotifications    EscalationNotification[]
+  companyId String
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  company   Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  machines  Machine[]
+
+  @@unique([companyId, name])
+}
+
+/// Affectation many-to-many machine <-> technicien (User role TECHNICIAN).
+model MachineTechnician {
+  machineId  String
+  userId     String
+  assignedAt DateTime @default(now())
+  machine    Machine  @relation(fields: [machineId], references: [id], onDelete: Cascade)
+  technician User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([machineId, userId])
+}
+
+model User {
+  id                      String                   @id @default(uuid())
+  name                    String
+  email                   String                   @unique
+  phone                   String?
+  password                String
+  role                    Role                     @default(TECHNICIAN)
+  zone                    String?
+  skills                  String[]
+  isActive                Boolean                  @default(true)
+  createdAt               DateTime                 @default(now())
+  companyId               String? // NULL <=> SUPER_ADMIN (portee globale)
+  company                 Company?                 @relation(fields: [companyId], references: [id])
+  assignedMachines        MachineTechnician[]
+  assignedTickets         RepairOrder[]            @relation("AssignedTickets")
+  reinforcementsSent      ReinforcementRequest[]   @relation("RequestedBy")
+  reinforcementsReceived  ReinforcementRequest[]   @relation("RequestedTo")
+  escalationNotifications EscalationNotification[]
+  refreshTokens           RefreshToken[]
+
+  /// Role porteur des permissions. `role` (l'enum ci-dessus) ne decide plus
+  /// d'aucune autorisation : il reste l'ancre d'ISOLATION que TenantPrisma et
+  /// la passerelle temps reel lisent, et sa valeur est derivee du role.
+  /// Nullable en transition (M1) ; NOT NULL une fois le backfill verifie.
+  roleId  String?
+  roleRef AccessRole? @relation(fields: [roleId], references: [id], onDelete: Restrict)
+
+  /// Demandes de validation qui lui sont adressees, et celles auxquelles il a
+  /// repondu. Deux relations distinctes : etre destinataire et avoir repondu
+  /// ne sont pas la meme chose — n'importe lequel des destinataires repond
+  /// pour tous.
+  validationTargets ValidationTarget[]
+  validationAnswers ValidationRequest[] @relation("ValidationAnswers")
+
+  /// Escalade : les niveaux ou cette personne figure comme destinataire.
+  escalationLevels EscalationLevelUser[]
+  /// Ordres qu'elle a pris en charge, et ceux qu'elle a reellement repares.
+  acceptedOrders   RepairOrder[]         @relation("AcceptedOrders")
+  resolvedOrders   RepairOrder[]         @relation("ResolvedOrders")
 }
 
 model Machine {
@@ -129,164 +234,274 @@ model Machine {
   name      String
   type      String
   brand     String
+  /// Libelle zone historique. CONSERVE : escalation.service (matching par
+  /// egalite de chaine sur EscalationRule.zone) et analytics en dependent.
+  /// Maintenu en synchro avec assignedZone.name a chaque (des)assignation.
   zone      String
   line      String?
   status    MachineStatus @default(OFF)
-  heartbeat       JetsonHeartbeat?
   config    Json?
   createdAt DateTime      @default(now())
 
+  /// Dernier relevé reçu, écrit par la passerelle MQTT dans la MÊME mise à jour
+  /// que `status` — donc sans écriture supplémentaire.
+  ///
+  /// Existe parce que `status` seul ne peut pas dire s'il est frais : la colonne
+  /// est écrasée sur place et n'a pas d'`updatedAt`. C'est ce qui permettait à
+  /// MA-SK-02 d'afficher RUNNING après 27 jours de silence. Le chien de garde
+  /// part de cette colonne, ce qui lui évite un `groupBy` sur `Event`.
+  lastEventAt DateTime?
+
+  // Identite & tenant
+  /// Identite BUSINESS de l'equipement. N'est PLUS flashee sur un boitier :
+  /// depuis le lot flotte, ce qui est flashe appartient au Jetson.
+  matricule    String              @unique @default(uuid())
+  /// Boitier edge actuellement affecte a cette machine. null = aucun.
+  /// L'IP vit desormais cote Jetson : elle decrit le device, pas l'equipement.
+  jetson       Jetson?
+  companyId    String
+  company      Company             @relation(fields: [companyId], references: [id])
+  assignments  JetsonAssignment[]
+  zoneId       String? // nullable — machine « non assignee »
+  assignedZone Zone?               @relation(fields: [zoneId], references: [id])
+  technicians  MachineTechnician[]
+
   // Shadow Mode (apprentissage initial)
-  learningMode      LearningMode @default(SHADOW)
-  learningStartedAt DateTime     @default(now())
-  learningDurationDays Int       @default(30)
-  shadowCyclesObserved Int       @default(0)
-  shadowEventsCount    Int       @default(0)
+  learningMode         LearningMode @default(SHADOW)
+  learningStartedAt    DateTime     @default(now())
+  learningDurationDays Int          @default(30)
+  shadowCyclesObserved Int          @default(0)
+  shadowEventsCount    Int          @default(0)
 
   // Sleep Mode (maintenance lourde)
-  sleepMode             Boolean   @default(false)
-  sleepReason           String?
-  sleepStartedAt        DateTime?
-  sleepStartedBy        String?                  // userId qui a activé sleep
-  sleepStartedFrom      SleepSource? @default(ADMIN_DASHBOARD)
-  sleepDurationMinutes  Int       @default(0)   // 0 = manuel sans durée
-  sleepExpectedEndAt    DateTime?                // null si manuel
-  sleepAutoWake         Boolean   @default(true) // wake auto si activité
+  sleepMode            Boolean             @default(false)
+  sleepReason          String?
+  sleepStartedAt       DateTime?
+  sleepStartedBy       String? // userId qui a activé sleep
+  sleepStartedFrom     SleepSource?        @default(ADMIN_DASHBOARD)
+  sleepDurationMinutes Int                 @default(0) // 0 = manuel sans durée
+  sleepExpectedEndAt   DateTime? // null si manuel
+  sleepAutoWake        Boolean             @default(true) // wake auto si activité
   // Wake Mode (validation collaborative après expiration)
-  wakeMode              WakeMode  @default(NONE)
-  wakePendingSince      DateTime?                // début fenêtre WAKE_PENDING
-  sleepWokeAt           DateTime?                // dernière sortie de sommeil
-  wakeMethod            WakeMethod?              // qui a réveillé
-  wakeBy                String?                  // userId qui a réveillé
-  events       Event[]
-  tickets      RepairOrder[]
-  plannedStops PlannedStop[]
+  wakeMode             WakeMode            @default(NONE)
+  wakePendingSince     DateTime? // début fenêtre WAKE_PENDING
+  sleepWokeAt          DateTime? // dernière sortie de sommeil
+  wakeMethod           WakeMethod? // qui a réveillé
+  wakeBy               String? // userId qui a réveillé
+  events               Event[]
+  tickets              RepairOrder[]
+  plannedStops         PlannedStop[]
+  validationRequests   ValidationRequest[]
+  escalationRules      EscalationRule[]
+  mlBaselines          MlBaseline[]
+  mlWindowScores       MlWindowScore[]
+  stateSpans           MachineStateSpan[]
+
+  /// Le chien de garde lit le parc par fraîcheur toutes les 15 s.
+  @@index([lastEventAt])
 }
 
 model Event {
-  id         String     @id @default(uuid())
-  machineId  String
-  sensorType SensorType
-  data       Json
-  state      String
-  priority   Int        @default(0)
-  imageUrl   String?
-  createdAt  DateTime   @default(now())
-  machine Machine @relation(fields: [machineId], references: [id])
-  ticket  RepairOrder?
+  id                 String              @id @default(uuid())
+  machineId          String
+  sensorType         SensorType
+  data               Json
+  state              String
+  priority           Int                 @default(0)
+  imageUrl           String?
+  createdAt          DateTime            @default(now())
+  machine            Machine             @relation(fields: [machineId], references: [id])
+  ticket             RepairOrder?
+  validationRequests ValidationRequest[]
+
+  /// Le PREMIER index de cette table. Toute lecture par machine et par date —
+  /// extraction de jeu de données, reprise au démarrage, historique — faisait
+  /// jusqu'ici un Seq Scan complet. Signalé par
+  /// `docs/ml-readiness-review-2026-08-04.md` comme exigence 1, restée ouverte.
+  @@index([machineId, createdAt])
 }
 
 model RepairOrder {
-  id           String              @id @default(uuid())
-  machineId    String
-  eventId      String?             @unique
-  status       RepairOrderStatus   @default(OPEN)
-  priority     RepairOrderPriority @default(MEDIUM)
-  description  String?
-  errorCode    String?
-  userId       String?
-  report       String?
-  reportImages String[]
-  reportAudio  String?
-  actionTaken  String?
-  partsUsed    String[]
-  resolvedAt   DateTime?
-  verifiedAt   DateTime?
-  closedAt     DateTime?
-  reopenedAt   DateTime?
-  reopenReason String?
-  createdAt    DateTime            @default(now())
-  updatedAt    DateTime            @updatedAt
-  verificationStatus  String?
-  verificationDetails Json?
-  observationEndAt    DateTime?
-  inconsistencyDetected Boolean @default(false)
+  id               String              @id @default(uuid())
+  machineId        String
+  eventId          String?             @unique
+  status           RepairOrderStatus   @default(OPEN)
+  priority         RepairOrderPriority @default(MEDIUM)
+  description      String?
+  errorCode        String?
+  userId           String?
+  report           String?
+  reportImages     String[]
+  reportAudio      String?
+  actionTaken      String?
+  /// Cause racine constatee. `String` et non enum Prisma, par coherence avec
+  /// `actionTaken` et `feedbackSubcategory` : le vocabulaire vit dans
+  /// `common/vocabularies.ts` et Joi le fait respecter. Un enum imposerait un
+  /// `ALTER TYPE ... ADD VALUE` — irreversible — a chaque evolution.
+  rootCause        String?
+  partsUsed        String[]
+  /// ---- Prise de responsabilite -------------------------------------------
+  ///
+  /// QUI s'est declare responsable, et QUAND. C'est ce geste — fait par le
+  /// technicien lui-meme depuis le mobile — qui arrete l'escalade.
+  ///
+  /// Distinct de `userId` (l'affecte, pose par un tiers via l'ancien
+  /// `assign`) : personne n'affecte plus, on se declare.
+  acceptedByUserId String?
+  acceptedBy       User?               @relation("AcceptedOrders", fields: [acceptedByUserId], references: [id], onDelete: SetNull)
+  acceptedAt       DateTime?
+
+  /// ---- Resolution ----------------------------------------------------------
+  ///
+  /// QUI a REELLEMENT repare. Distinct de `acceptedBy` : releve d'equipe,
+  /// renfort, reprise — celui qui prend n'est pas toujours celui qui repare.
+  ///
+  /// C'est CETTE personne qui etiquette, parce que c'est elle qui a vu la
+  /// machine. Jusqu'ici l'API ne pouvait meme pas la connaitre : `resolve()`
+  /// ne recevait pas l'utilisateur appelant.
+  resolvedByUserId      String?
+  resolvedBy            User?     @relation("ResolvedOrders", fields: [resolvedByUserId], references: [id], onDelete: SetNull)
+  resolvedAt            DateTime?
+  verifiedAt            DateTime?
+  closedAt              DateTime?
+  reopenedAt            DateTime?
+  reopenReason          String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+  verificationStatus    String?
+  verificationDetails   Json?
+  observationEndAt      DateTime?
+  inconsistencyDetected Boolean   @default(false)
   inconsistencyDetails  String?
   sensorSnapshot        Json?
 
   // Feedback Loop - Apprentissage continu
   feedbackType        FeedbackType?
-  feedbackSubcategory String?       // ex: "roulement", "moteur", "applicateur"
-  feedbackComment     String?       // commentaire libre du tech
-  feedbackBy          String?       // userId du tech qui a fermé
+  feedbackSubcategory String? // ex: "roulement", "moteur", "applicateur"
+  feedbackComment     String? // commentaire libre du tech
+  feedbackBy          String? // userId du tech qui a fermé
   feedbackAt          DateTime?
 
-  machine      Machine                @relation(fields: [machineId], references: [id])
-  event        Event?                 @relation(fields: [eventId], references: [id])
-  assignedTo   User?                  @relation("AssignedTickets", fields: [userId], references: [id])
-  escalations  EscalationNotification[]
-  reinforcements ReinforcementRequest[]
-  downtimeAlerts DowntimeAlert[]
+  machine           Machine                  @relation(fields: [machineId], references: [id])
+  event             Event?                   @relation(fields: [eventId], references: [id])
+  assignedTo        User?                    @relation("AssignedTickets", fields: [userId], references: [id])
+  escalations       EscalationNotification[]
+  reinforcements    ReinforcementRequest[]
+  downtimeAlerts    DowntimeAlert[]
+  validationRequest ValidationRequest?
 }
 
+/// Regle d'escalade — SCOPEE SOCIETE.
+///
+/// Le matching se fait par egalite de libelle de zone / marque / type. Deux
+/// usines ayant chacune une « Zone A » partageaient donc leurs regles, et la
+/// regle `isDefault` de l'une s'appliquait a toutes. `companyId` ferme cette
+/// frontiere, et `escalation.service` l'applique explicitement — le matching
+/// tourne aussi depuis MQTT, hors contexte tenant.
 model EscalationRule {
-  id          String                @id @default(uuid())
-  name        String
+  id        String  @id @default(uuid())
+  companyId String
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name      String
+
+  /// Regle attachee a UNE machine. Null = regle par criteres (zone / marque /
+  /// type), le fonctionnement historique.
+  ///
+  /// AJOUT ADDITIF, et c'est deliberе : les regles existantes n'ont pas de
+  /// machineId et continuent de s'apparier exactement comme avant. Une regle
+  /// machine devient simplement l'etape la plus specifique de la chaine.
+  ///
+  /// `onDelete: Cascade` — une regle qui designe une machine supprimee ne
+  /// s'appliquerait plus a rien ; la garder ferait grossir la liste de regles
+  /// mortes que personne n'ose effacer.
+  machineId String?
+  machine   Machine? @relation(fields: [machineId], references: [id], onDelete: Cascade)
+
   zone        String?
   machineType String?
   brand       String?
   priority    RepairOrderPriority?
-  isDefault   Boolean               @default(false)
-  isActive    Boolean               @default(true)
-  createdAt   DateTime              @default(now())
-  levels EscalationLevel[]
+  isDefault   Boolean              @default(false)
+  isActive    Boolean              @default(true)
+  createdAt   DateTime             @default(now())
+  levels      EscalationLevel[]
 }
 
 model EscalationLevel {
-  id           String   @id @default(uuid())
-  ruleId       String
-  name         String
-  level        Int
-  delayMinutes Int
-  channels     String[]
-  createdAt    DateTime @default(now())
-  rule   EscalationRule          @relation(fields: [ruleId], references: [id])
-  users  EscalationLevelUser[]
+  id            String                   @id @default(uuid())
+  ruleId        String
+  name          String
+  level         Int
+  delayMinutes  Int
+  channels      String[]
+  createdAt     DateTime                 @default(now())
+  rule          EscalationRule           @relation(fields: [ruleId], references: [id])
+  users         EscalationLevelUser[]
   notifications EscalationNotification[]
 }
 
+/// Un destinataire d'un niveau d'escalade.
+///
+/// `userId` n'avait AUCUNE cle etrangere vers `User` : supprimer un compte
+/// laissait un destinataire fantome, et le niveau notifiait un identifiant qui
+/// ne designait plus personne. Tant que l'affectation par machine doublait le
+/// routage, c'etait cosmetique. Depuis que l'escalade est le SEUL chemin de
+/// notification, un rang creve est une panne qui ne previent personne.
+///
+/// `onDelete: Restrict` et non `Cascade`, deliberement : en cascade, supprimer
+/// un compte viderait le niveau EN SILENCE, et le trou n'apparaitrait qu'au
+/// moment d'une panne. En restriction, la suppression echoue tant que la
+/// personne figure sur une echelle — on est oblige de l'en retirer
+/// explicitement. Meme raison, et meme forme, que pour un `AccessRole` porte
+/// par des comptes.
 model EscalationLevelUser {
-  id      String @id @default(uuid())
+  id      String          @id @default(uuid())
   levelId String
   userId  String
-  level EscalationLevel @relation(fields: [levelId], references: [id])
+  level   EscalationLevel @relation(fields: [levelId], references: [id])
+  user    User            @relation(fields: [userId], references: [id], onDelete: Restrict)
 }
 
 model EscalationNotification {
-  id          String    @id @default(uuid())
+  id          String          @id @default(uuid())
   ticketId    String
   levelId     String
   userId      String
   channel     String
-  sentAt      DateTime  @default(now())
+  sentAt      DateTime        @default(now())
   respondedAt DateTime?
-  responded   Boolean   @default(false)
-  ticket RepairOrder     @relation(fields: [ticketId], references: [id])
-  level  EscalationLevel @relation(fields: [levelId], references: [id])
-  user   User            @relation(fields: [userId], references: [id])
+  responded   Boolean         @default(false)
+  ticket      RepairOrder     @relation(fields: [ticketId], references: [id])
+  level       EscalationLevel @relation(fields: [levelId], references: [id])
+  user        User            @relation(fields: [userId], references: [id])
 }
 
 model DowntimeAlert {
-  id          String   @id @default(uuid())
+  id          String      @id @default(uuid())
   ticketId    String
   minutesDown Int
   notifiedTo  String[]
   message     String
-  isPlanned   Boolean  @default(false)
-  createdAt   DateTime @default(now())
-  ticket RepairOrder @relation(fields: [ticketId], references: [id])
+  isPlanned   Boolean     @default(false)
+  createdAt   DateTime    @default(now())
+  ticket      RepairOrder @relation(fields: [ticketId], references: [id])
 }
 
+/// Seuil d'alerte d'arret — SCOPE SOCIETE. Chaque usine fixe ses propres
+/// tolerances : un seuil de 15 min sur une ligne critique n'a aucun sens sur
+/// une autre.
 model DowntimeThreshold {
-  id          String                @id @default(uuid())
+  id          String               @id @default(uuid())
+  companyId   String
+  company     Company              @relation(fields: [companyId], references: [id], onDelete: Cascade)
   minutes     Int
   notifyRoles Role[]
   notifyUsers String[]
   channels    String[]
   machineType String?
   priority    RepairOrderPriority?
-  isActive    Boolean               @default(true)
-  createdAt   DateTime              @default(now())
+  isActive    Boolean              @default(true)
+  createdAt   DateTime             @default(now())
 }
 
 model ReinforcementRequest {
@@ -300,9 +515,9 @@ model ReinforcementRequest {
   respondedAt    DateTime?
   timeoutMinutes Int                 @default(10)
   createdAt      DateTime            @default(now())
-  ticket      RepairOrder @relation(fields: [ticketId], references: [id])
-  requestedBy User        @relation("RequestedBy", fields: [requestedById], references: [id])
-  requestedTo User        @relation("RequestedTo", fields: [requestedToId], references: [id])
+  ticket         RepairOrder         @relation(fields: [ticketId], references: [id])
+  requestedBy    User                @relation("RequestedBy", fields: [requestedById], references: [id])
+  requestedTo    User                @relation("RequestedTo", fields: [requestedToId], references: [id])
 }
 
 model PlannedStop {
@@ -316,11 +531,19 @@ model PlannedStop {
   recurrence  String?
   createdBy   String
   createdAt   DateTime        @default(now())
-  machine Machine @relation(fields: [machineId], references: [id])
+  machine     Machine         @relation(fields: [machineId], references: [id])
 }
 
+/// Base de connaissances — societe OU plateforme.
+///
+/// `companyId` null = fiche partagee par toutes les usines : les codes erreur
+/// d'une KOMAX sont les memes partout, mutualiser evite de ressaisir. Une
+/// societe voit les siennes ET les partagees, et ne peut ecrire que les
+/// siennes.
 model KnowledgeBase {
-  id              String   @id @default(uuid())
+  id              String    @id @default(uuid())
+  companyId       String?
+  company         Company?  @relation(fields: [companyId], references: [id], onDelete: Cascade)
   errorCode       String
   machineType     String?
   brand           String?
@@ -330,33 +553,787 @@ model KnowledgeBase {
   solutions       String[]
   steps           Json?
   avgRepairTime   Int?
-  occurrences     Int      @default(1)
+  occurrences     Int       @default(1)
   partsNeeded     String[]
   skillRequired   String?
-  validatedBy     String?  // Nom de l'admin qui a validé
+  validatedBy     String? // Nom de l'admin qui a validé
   lastValidatedAt DateTime?
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 }
+
+/// Sante rapportee par le boitier lui-meme. Rattachee au JETSON et non a la
+/// machine : c'est un fait de device (CPU, temperature, uptime), il suit le
+/// boitier quand on le deplace d'une machine a l'autre.
 model JetsonHeartbeat {
-  id                 String   @id @default(uuid())
-  machineId          String   @unique
-  machine            Machine  @relation(fields: [machineId], references: [id], onDelete: Cascade)
-  uptimeSeconds      Int      @default(0)
-  cpuTempC           Float?
-  cpuPercent         Float?
-  memoryPercent      Float?
-  camerasConfigured  Int      @default(0)
-  ocrActive          Boolean  @default(false)
-  status             String   @default("online")
-  lastSeenAt         DateTime @default(now())
-  createdAt          DateTime @default(now())
+  id                String   @id @default(uuid())
+  jetsonId          String   @unique
+  jetson            Jetson   @relation(fields: [jetsonId], references: [id], onDelete: Cascade)
+  uptimeSeconds     Int      @default(0)
+  cpuTempC          Float?
+  cpuPercent        Float?
+  memoryPercent     Float?
+  camerasConfigured Int      @default(0)
+  ocrActive         Boolean  @default(false)
+  status            String   @default("online")
+  lastSeenAt        DateTime @default(now())
+  createdAt         DateTime @default(now())
 }
+
+/// Reglage — societe OU plateforme.
+///
+/// `companyId` null = valeur par defaut plateforme ; une ligne portant une
+/// societe la surcharge pour cette usine. La cle seule ne peut donc plus etre
+/// la cle primaire : c'est le couple (societe, cle) qui est unique.
 model Setting {
-  key       String   @id
+  id        String   @id @default(uuid())
+  companyId String?
+  company   Company? @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  key       String
   value     String
-  type      String   @default("string")  // string | int | bool | json
-  category  String?                       // ex: "wake", "notifications", "ui"
+  type      String   @default("string") // string | int | bool | json
+  category  String? // ex: "wake", "notifications", "ui"
   updatedAt DateTime @updatedAt
   updatedBy String?
+
+  @@unique([companyId, key])
+}
+
+/// Boitier edge physique — l'unite DEPLACABLE de la flotte.
+///
+/// Distinct de la Machine, qui est l'equipement industriel. Un boitier peut
+/// etre demonte d'une presse et remonte sur une autre sans que ni l'une ni
+/// l'autre ne perde son historique.
+///
+/// Deux niveaux de rattachement, volontairement separes :
+///   - ALLOCATION (`companyId`) : a quelle usine le boitier appartient.
+///     null = pool plateforme, non attribue. Change par un SUPER_ADMIN —
+///     c'est le deplacement usine -> usine.
+///   - BINDING (`machineId`, unique) : quelle machine il surveille en ce
+///     moment. Change par l'admin de l'usine — c'est le deplacement
+///     machine -> machine, sans intervention plateforme.
+///
+/// Le STATUT n'est pas stocke : il se deduit de (companyId, machineId,
+/// derniere presence). Une colonne de statut pourrait contredire ces trois
+/// faits ; un calcul, non.
+///
+/// Cette entite absorbe l'ancien `PendingDevice` : un boitier decouvert sur le
+/// reseau mais pas encore attribue est simplement un Jetson `companyId = null`.
+/// Deux tables pour le meme objet physique auraient diverge.
+model Jetson {
+  id        String  @id @default(uuid())
+  /// Identite FLASHEE sur le boitier, et seule cle de resolution MQTT.
+  ///
+  /// Pour les boitiers migres, cette valeur est l'ancien `Machine.id` — celle
+  /// que l'appareil porte DEJA (cf. app.py : `cfg["machine_id"]`). C'est ce
+  /// qui rend le reflash inutile : la flotte reconnait immediatement les
+  /// boitiers en service.
+  matricule String  @unique @default(uuid())
+  /// Libelle lisible, pour distinguer les boitiers dans l'inventaire.
+  label     String?
+
+  // ---- Allocation (SUPER_ADMIN) -------------------------------------------
+  companyId String?
+  company   Company? @relation(fields: [companyId], references: [id])
+
+  // ---- Binding (admin d'usine) --------------------------------------------
+  /// Unique : une machine ne peut etre surveillee que par un seul boitier.
+  machineId String?  @unique
+  machine   Machine? @relation(fields: [machineId], references: [id])
+
+  // ---- Presence ------------------------------------------------------------
+  /// Derniere IP connue. Attribut mutable du DEVICE : ne sert jamais de cle.
+  lastKnownIp     String?
+  /// Dernier heartbeat MQTT recu.
+  lastHeartbeatAt DateTime?
+  /// Derniere reponse a la sonde HTTP de decouverte reseau.
+  lastSeenAt      DateTime?
+  /// "probe" (sonde HTTP) | "announce" (le boitier s'annonce) | "manual"
+  source          String    @default("manual")
+  /// Configuration brute renvoyee par le boitier, pour diagnostic.
+  raw             Json?
+  firstSeenAt     DateTime  @default(now())
+
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+  heartbeat   JetsonHeartbeat?
+  assignments JetsonAssignment[]
+
+  @@index([companyId])
+}
+
+/// Historique de vie d'un boitier : ou il a ete branche, et quand.
+///
+/// Une ligne est ouverte a chaque affectation et fermee au detachement
+/// (`unboundAt`). C'est ce qui permet de repondre a « qu'est-ce que ce boitier
+/// a surveille en mars ? » — question a laquelle l'etat courant seul ne peut
+/// pas repondre, puisqu'il ne garde que la derniere affectation.
+///
+/// `companyId` est fige au moment de l'affectation : si le boitier est
+/// transfere plus tard, l'historique doit continuer de dire a quelle usine il
+/// appartenait A CE MOMENT-LA.
+model JetsonAssignment {
+  id        String    @id @default(uuid())
+  jetsonId  String
+  jetson    Jetson    @relation(fields: [jetsonId], references: [id], onDelete: Cascade)
+  machineId String
+  machine   Machine   @relation(fields: [machineId], references: [id], onDelete: Cascade)
+  companyId String
+  company   Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  boundAt   DateTime  @default(now())
+  /// null = affectation encore en cours.
+  unboundAt DateTime?
+
+  @@index([jetsonId, boundAt])
+  @@index([machineId])
+}
+
+// ============================================================================
+// Sessions & audit d'authentification
+// ============================================================================
+
+/// Un refresh token vivant, ou revoque.
+///
+/// Ce qui est stocke est le HACHE du token, jamais le token lui-meme : une
+/// fuite de cette table ne donne aucune session utilisable. C'est la meme
+/// regle que pour les mots de passe, et pour la meme raison — un refresh token
+/// vaut exactement une session.
+///
+/// Le hachage est un SHA-256 et non un bcrypt : le token est une valeur
+/// aleatoire de 32 octets, pas un secret devinable. Bcrypt protege contre la
+/// force brute sur un espace reduit ; ici l'espace fait 2^256 et le cout
+/// bcrypt ne servirait qu'a ralentir CHAQUE rafraichissement.
+///
+/// `familyId` regroupe toutes les rotations issues d'un meme login. La
+/// rotation remplace un token par le suivant dans la meme famille ; si un
+/// token DEJA CONSOMME resurgit, c'est qu'il a ete copie — on ne peut pas
+/// savoir si c'est le voleur ou la victime qui le presente, donc on revoque
+/// la famille entiere et les deux doivent se reconnecter.
+model RefreshToken {
+  id     String @id @default(uuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  /// SHA-256 hex du token remis au client. Unique : deux sessions ne peuvent
+  /// pas presenter la meme valeur.
+  tokenHash String @unique
+
+  /// Toutes les rotations d'un meme login partagent cet identifiant.
+  familyId String
+
+  expiresAt     DateTime
+  createdAt     DateTime  @default(now())
+  /// Non nul des que le token a servi (rotation) ou a ete revoque (logout,
+  /// reutilisation detectee). Un token non revoque et non expire est le SEUL
+  /// etat utilisable.
+  revokedAt     DateTime?
+  /// Pourquoi il a ete revoque : rotated | logout | logout-all | reuse-detected | password-changed
+  revokedReason String?
+
+  /// Contexte d'emission — sert a l'utilisateur pour reconnaitre ses appareils.
+  userAgent String?
+  ip        String?
+
+  @@index([userId, revokedAt])
+  @@index([familyId])
+  @@index([expiresAt])
+}
+
+/// Journal des evenements d'authentification.
+///
+/// Distinct du journal IAM (qui porte sur les roles) : rythme, volume et
+/// duree de retention n'ont rien de commun. Les colonnes d'identite sont
+/// DENORMALISEES — un journal dont les lignes disparaissent avec le compte
+/// qu'elles accusent n'est pas un journal.
+///
+/// `userId` n'a volontairement PAS de cle etrangere : une tentative de
+/// connexion sur un email inexistant doit se tracer aussi, et une suppression
+/// de compte ne doit rien effacer ici.
+model AuthAuditLog {
+  id String   @id @default(uuid())
+  at DateTime @default(now())
+
+  /// login.success | login.failure | login.locked | token.refresh |
+  /// token.reuse-detected | logout | logout-all | password.changed
+  event String
+
+  /// Null si l'email presente ne correspond a aucun compte.
+  userId    String?
+  /// Toujours renseigne : c'est ce qui a ete PRESENTE, existant ou non.
+  email     String
+  companyId String?
+
+  ip        String?
+  userAgent String?
+  /// Detail court et non sensible (jamais de mot de passe ni de token).
+  detail    String?
+
+  @@index([at])
+  @@index([userId, at])
+  @@index([email, at])
+  @@index([event, at])
+}
+
+// ============================================================================
+// RBAC — roles nommes dynamiques
+// ============================================================================
+
+/// Portee des DONNEES d'un role — orthogonale a ses permissions.
+///
+/// Les permissions disent QUELLES ACTIONS ; cette colonne dit SUR QUELLES
+/// DONNEES. Elle reprend le seul role que l'ancien enum jouait legitimement :
+/// l'isolation tenant.
+enum DataScope {
+  PLATFORM // traverse les societes — le proprietaire de la plateforme
+  COMPANY // toutes les donnees de SA societe
+  ASSIGNED_ONLY // ses machines assignees seulement
+}
+
+/// Un role : un nom, une description, un ensemble de permissions du catalogue.
+///
+/// `companyId` null = role SYSTEME, visible par toutes les societes et
+/// intouchable. Sinon role PERSONNALISE, propriete de cette societe.
+///
+/// `permissions` est un tableau de chaines et non une table de jointure : une
+/// cle etrangere devrait pointer vers une table de permissions, c'est-a-dire
+/// vers un MIROIR EN BASE d'une verite qui vit dans le code — et un miroir
+/// derive. Le tableau se remplace en une instruction (donc atomiquement :
+/// jamais de role a moitie modifie) et s'interroge par `= ANY(...)`.
+/// NOM DU MODELE ET DE LA TABLE : `AccessRole`, pas `Role`.
+///
+/// Postgres refuse une table nommee `Role` tant que l'enum `Role` existe — une
+/// table cree implicitement un type de meme nom, et les deux se heurtent
+/// (42710). Ce n'est pas une preference de style : la premiere version de
+/// cette migration a echoue dessus, proprement, sur une copie des donnees
+/// reelles.
+///
+/// Renommer l'enum aurait touche chaque fichier qui l'importe, pour une ancre
+/// d'isolation appelee a disparaitre en M2 (suppression de `User.role`). La
+/// table pourra alors prendre le nom `Role` si on le souhaite.
+model AccessRole {
+  id          String    @id @default(uuid())
+  /// Cle stable des roles systeme (super_admin, client_admin, …). Un uuid pour
+  /// les roles personnalises.
+  slug        String    @unique
+  name        String
+  description String?
+  companyId   String?
+  company     Company?  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  /// Un role systeme est resynchronise depuis le code a chaque demarrage : ni
+  /// son nom ni ses permissions ne peuvent deriver.
+  isSystem    Boolean   @default(false)
+  scopeKind   DataScope @default(COMPANY)
+  /// Cles du catalogue. Toute cle absente du catalogue est refusee a l'ecriture.
+  permissions String[]
+
+  users     User[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  /// Nom unique DANS une societe. Deux usines peuvent chacune avoir leur
+  /// « Chef d'atelier » sans se marcher dessus.
+  @@unique([companyId, name])
+  @@index([companyId])
+}
+
+/// Journal IAM : qui a change quoi, quand.
+///
+/// Distinct de `AuthAuditLog` (authentification) : rythme, volume et lecteurs
+/// n'ont rien de commun. Les identites sont DENORMALISEES et `RoleAuditLog`
+/// n'a AUCUNE cle etrangere — un journal dont les lignes s'effacent avec le
+/// compte ou le role qu'elles accusent n'est pas un journal, et c'est
+/// precisement quand quelqu'un efface ses traces qu'il faut qu'elles restent.
+model RoleAuditLog {
+  id String   @id @default(uuid())
+  at DateTime @default(now())
+
+  /// role.create | role.update | role.delete | user.role-assign
+  action String
+
+  actorId    String
+  actorEmail String
+  /// Societe concernee. Null = action plateforme (visible du SUPER_ADMIN seul).
+  companyId  String?
+
+  targetRoleId    String?
+  targetRoleName  String?
+  targetUserId    String?
+  targetUserEmail String?
+
+  /// Etat avant / apres : { name, description, permissions[] }.
+  before Json?
+  after  Json?
+
+  @@index([companyId, at])
+  @@index([at])
+}
+
+// ============================================================================
+// Demandes de validation — le terrain repond, le systeme apprend
+// ============================================================================
+
+/// Ce qu'on demande au technicien.
+enum ValidationKind {
+  /// « Cette panne etait-elle reelle ? » — pose a l'ouverture d'un episode.
+  FAULT_REAL
+  /// « Pourquoi la machine s'est-elle arretee ? » — pose sur un arret non explique.
+  STOP_REASON
+}
+
+enum ValidationStatus {
+  PENDING
+  ANSWERED
+  /// Personne n'a repondu dans le delai : la fenetre capteurs reste sans label.
+  EXPIRED
+}
+
+/// L'ETIQUETTE d'apprentissage.
+///
+/// Distincte de `answer` : celle-ci est le vocabulaire CONTROLE sur lequel un
+/// modele s'entraine, quand `answer` reste la reponse bornee des questions
+/// STOP_REASON. Un enum et non du texte libre : une etiquette qui derive en
+/// orthographe ne s'agrege plus, et une etiquette qu'on ne peut pas agreger
+/// n'entraine rien.
+enum ValidationLabel {
+  REAL_FAULT
+  FALSE_ALARM
+  /// Jamais ecrit tant que le mobile n'offre pas une troisieme action. Le
+  /// membre existe pour que l'etiquette n'ait pas a changer de forme ce
+  /// jour-la. ATTENDU, pas un manque.
+  PLANNED_MAINTENANCE
+}
+
+/// Taxonomie de panne — etiquette SECONDAIRE.
+///
+/// Enum pour la meme raison que `ValidationLabel` : « roulement », « Roulement »
+/// et « roulment » sont trois classes distinctes pour une machine, et une seule
+/// pour un humain.
+enum FaultType {
+  BearingWear
+  OverCurrent
+  SensorFailure
+  PacketLoss
+
+  /// ---- Reponses EXPLICITES, et non des absences -------------------------
+  ///
+  /// POURQUOI ELLES EXISTENT. Un `null` ne dit pas s'il signifie « le
+  /// technicien a regarde et ne sait pas » ou « personne n'a repondu ». Pour un
+  /// entrainement ce sont deux choses opposees : la premiere est une
+  /// observation, la seconde une donnee manquante.
+  ///
+  /// `Unknown`       = examine, indeterminable.
+  /// `NotApplicable` = la question ne se pose pas (fausse alerte).
+  Unknown
+  NotApplicable
+}
+
+/// Une question posee a un humain sur un fait machine, et sa reponse.
+///
+/// POURQUOI CETTE TABLE EXISTE. Un modele d'apprentissage a besoin d'ETIQUETTES :
+/// « ce pic de courant a 14h02 etait-il une vraie panne ? ». Seul le technicien
+/// qui etait devant la machine le sait, et il ne le sait pas longtemps. La
+/// demande doit donc partir tout de suite, atteindre la bonne personne, et sa
+/// reponse doit etre conservee AVEC la fenetre capteurs qu'elle qualifie —
+/// sinon on garde un avis sans savoir sur quoi il porte.
+///
+/// La file `PENDING` en base est la SOURCE DE VERITE, pas le push. Un push
+/// perdu (telephone eteint, notification refusee, batterie) ne doit pas faire
+/// disparaitre une question : a l'ouverture de l'app, elle est encore la.
+model ValidationRequest {
+  id     String           @id @default(uuid())
+  kind   ValidationKind
+  status ValidationStatus @default(PENDING)
+
+  machineId String
+  machine   Machine @relation(fields: [machineId], references: [id], onDelete: Cascade)
+  /// Denormalise depuis la machine : le scoping tenant et la file du
+  /// technicien filtrent dessus a chaque requete, et passer par la relation
+  /// couterait une jointure sur le chemin le plus chaud.
+  companyId String
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  /// L'ordre de reparation ne : null si la demande porte sur un arret sans ordre.
+  repairOrderId String?      @unique
+  repairOrder   RepairOrder? @relation(fields: [repairOrderId], references: [id], onDelete: SetNull)
+  /// Le releve qui a declenche l'episode.
+  eventId       String?
+  event         Event?       @relation(fields: [eventId], references: [id], onDelete: SetNull)
+
+  /// ---- La donnee precieuse : le lien reponse <-> fenetre capteurs ---------
+  ///
+  /// Une etiquette sans fenetre ne vaut rien : « c'etait une fausse alerte »
+  /// ne dit rien si on ignore de QUELLES mesures on parle. Ces trois colonnes
+  /// sont ce qui rend la reponse exploitable pour l'apprentissage.
+  metric      SensorType
+  windowStart DateTime
+  /// Null tant que l'episode est en cours ; renseigne a sa fermeture.
+  windowEnd   DateTime?
+
+  /// ---- Instantane FIGE a la creation --------------------------------------
+  ///
+  /// Ces colonnes ne sont JAMAIS reecrites. Chaque demande repondue doit rester
+  /// une ligne de jeu de donnees complete et autoportante, meme si le registre
+  /// d'episodes en memoire a redemarre entre-temps : l'instantane est le
+  /// CONTEXTE de l'etiquette, et un contexte qui bouge lui retire son sens.
+  /// Une etiquette de mars et une etiquette de juin doivent decrire la meme
+  /// chose — c'est tout l'enjeu.
+  ///
+  /// SEULE EXCEPTION : `windowEnd`, ecrit UNE FOIS a la fermeture de l'episode
+  /// (la demande naissant a son ouverture, cf. `onEpisodeTransition`). Le
+  /// declencheur `validationRequest_freezeSnapshot` fait respecter les deux
+  /// regles en base.
+
+  /// Aucune entite Sensor n'existe encore : place reservee, nullable, qui
+  /// deviendra une vraie cle etrangere le jour ou elle arrivera.
+  sensorId          String?
+  /// La BANDE PRECISE du classifieur : `OVERCURRENT`, `ANOMALY`, `RED`,
+  /// `ERROR`. Chaine et non enum — c'est un releve fidele de ce que le
+  /// classifieur a dit, et les bandes bougent encore.
+  ///
+  /// Jusqu'ici elle etait calculee puis JETEE sur ce chemin : seul le `metric`
+  /// grossier survivait, si bien qu'on savait qu'un capteur de courant avait
+  /// alerte sans savoir de quelle facon.
+  detectedEventType String
+  /// Politique de seuils ayant classe l'evenement. Constante `v1` pour
+  /// l'instant : la colonne existe pour que les etiquettes restent
+  /// interpretables le jour ou les seuils seront versionnes. C'est la ceinture
+  /// de securite contre la DERIVE D'ETIQUETTE — une regle qui change sous une
+  /// etiquette sans que rien ne l'enregistre.
+  policyVersion     String        @default("v1")
+  /// Regime machine lu a la creation. Reutilise `MachineStatus` : c'est cette
+  /// valeur, copiee — un enum parallele finirait par diverger.
+  ///
+  /// Sans lui l'etiquette est ambigue : une valeur capteur figee signifie
+  /// « normal » a l'arret et « panne » en marche.
+  machineRegime     MachineStatus
+
+  /// ---- Ciblage ------------------------------------------------------------
+  targets          ValidationTarget[]
+  /// Vrai quand aucun technicien n'etait assigne : la demande a ete remontee
+  /// aux administrateurs de la societe. Le distinguer d'une demande normale
+  /// permet de mesurer combien de machines n'ont personne.
+  escalatedToAdmin Boolean            @default(false)
+
+  /// ---- Reponse ------------------------------------------------------------
+  /// Valeur libre, bornee par le code : `true`/`false` pour FAULT_REAL,
+  /// `BREAKDOWN`/`MAINTENANCE`/`SHIFT_END`/`OTHER` pour STOP_REASON.
+  answer           String?
+  /// L'ETIQUETTE ML — questions FAULT_REAL uniquement. Null tant que personne
+  /// n'a repondu. C'est elle que lit un entrainement ; `answer` n'est plus,
+  /// pour ce type de question, qu'un relais d'affichage le temps que le mobile
+  /// bascule.
+  label            ValidationLabel?
+  /// Optionnelle meme une fois repondu : le technicien sait souvent QUE
+  /// c'etait reel sans savoir POURQUOI, et une taxonomie devinee vaut moins
+  /// que pas de taxonomie.
+  faultType        FaultType?
+  answeredAt       DateTime?
+  answeredByUserId String?
+  answeredBy       User?            @relation("ValidationAnswers", fields: [answeredByUserId], references: [id], onDelete: SetNull)
+  /// Contexte libre du technicien. N'est PAS une etiquette : conserve comme
+  /// provenance et matiere pour la future phase RAG, jamais lu par un
+  /// entrainement.
+  comment          String?
+
+  /// ---- TRACABILITE DE L'ETIQUETTE ----------------------------------------
+  ///
+  /// POURQUOI CES COLONNES. Deux chemins ecrivent `label`, et ils ne produisent
+  /// pas la meme qualite : la file pose UNE question en un tap, sans
+  /// `faultType` ; l'intervention pose une decision explicite avec vocabulaires
+  /// fermes. Sans marqueur, les deux lignes sont INDISCERNABLES apres coup, et
+  /// un entrainement melangerait deux populations sans que rien ne le signale.
+
+  /// « queue » = `ValidationRequestsService.answer()`
+  /// « intervention » = `RepairOrdersService.labelValidationWindow()`
+  /// Null sur les lignes anterieures a ce lot : on n'invente pas leur provenance.
+  labelSource String?
+
+  /// Version du PROTOCOLE DE SAISIE HUMAINE — a ne pas confondre avec
+  /// `policyVersion`, qui versionne les SEUILS du classifieur. Celle-ci
+  /// versionne la facon d'interroger : ordre des questions, valeur par defaut,
+  /// vocabulaires proposes.
+  ///
+  /// `v1` = reponse pre-cochee, texte libre, contexte partiel.
+  /// `v2` = decision explicite sans defaut, listes fermees, fenetre affichee.
+  ///
+  /// Le defaut `v1` est CORRECT PAR DEFINITION pour les lignes existantes :
+  /// elles ont ete recueillies sous ce protocole. Aucun backfill n'est requis.
+  labelProtocolVersion String @default("v1")
+
+  /// Les deux chemins ont produit des verdicts CONTRADICTOIRES sur la meme
+  /// fenetre. L'etiquette d'origine est CONSERVEE ; ce drapeau la signale.
+  ///
+  /// Jusqu'ici la contradiction n'existait que dans un `logger.warn` — donc
+  /// nulle part pour une extraction. Une contradiction qu'on ne peut pas
+  /// requeter entre dans le jeu d'entrainement comme une etiquette ordinaire.
+  labelConflict Boolean @default(false)
+
+  /// Le `FeedbackType` recompose par l'intervention, celui qui CONTREDIT
+  /// `label`. Conserve pour qu'on puisse arbitrer plus tard sur piece.
+  conflictingFeedbackType String?
+
+  createdAt DateTime @default(now())
+  /// Au-dela, la demande passe EXPIRED : un souvenir de trois jours ne vaut
+  /// pas mieux que pas de reponse, et une file qui grossit sans fin n'est plus
+  /// consultee.
+  expiresAt DateTime
+
+  /// INDEX ABSENT DE CE FICHIER, ET C'EST VOULU.
+  ///
+  ///   CREATE UNIQUE INDEX "ValidationRequest_open_episode_key"
+  ///     ON "ValidationRequest" ("machineId", "metric")
+  ///     WHERE "windowEnd" IS NULL AND "status" = 'PENDING';
+  ///
+  /// Un seul episode OUVERT par (machine, metrique). La garantie en memoire de
+  /// `FaultEpisodeRegistry` saute a un redemarrage en plein episode : le
+  /// registre repart de NORMAL, la lecture suivante renvoie `opened`, et une
+  /// SECONDE demande naitrait pour le meme episode — gonflant les comptes d'une
+  /// classe avec des doublons fantomes.
+  ///
+  /// Prisma ne sait pas declarer d'index PARTIEL : il vit dans le SQL de la
+  /// migration seul. CONSEQUENCE A CONNAITRE — chaque `prisma migrate dev`
+  /// proposera un `DROP INDEX "ValidationRequest_open_episode_key"` qu'il faut
+  /// RETIRER A LA MAIN de la migration generee. Meme traitement que les trois
+  /// index deja documentes dans l'en-tete de la migration escalade.
+
+  @@index([companyId, status])
+  @@index([machineId, createdAt])
+  @@index([status, expiresAt])
+}
+
+/// Un destinataire d'une demande.
+///
+/// Table de liaison plutot qu'un tableau d'identifiants sur la demande : c'est
+/// elle qui rend la file du technicien indexable (`WHERE userId = ? AND status
+/// = 'PENDING'`), et c'est la requete la plus frequente de tout ce lot — elle
+/// part a chaque ouverture d'application.
+model ValidationTarget {
+  requestId String
+  request   ValidationRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// assigned = technicien lie a la machine ; admin-fallback = remontee.
+  reason    String            @default("assigned")
+
+  @@id([requestId, userId])
+  @@index([userId])
+}
+
+// ============================================================================
+// SCORING ML — Isolation Forest sur CURRENT
+//
+// Deux tables, et la separation est deliberee : la BASELINE est gelee et rare,
+// le SCORE est un flux. Les melanger obligerait a relire une baseline a chaque
+// fenetre ou a la recalculer, et recalculer une baseline sous un modele gele
+// est precisement la derive que tout ce dispositif existe pour empecher.
+// ============================================================================
+
+/// Reference figee d'une machine, contre laquelle `deviation` est calculee.
+///
+/// POURQUOI GELEE. `deviation = (moyenne - baseline.mean) / baseline.std`, et
+/// sur ce jeu `corr(mean, deviation) = 1,000000000000` : c'est une translation
+/// pure de l'axe dominant. Une baseline qui suivrait la derive absorberait
+/// exactement ce qu'on cherche a detecter.
+///
+/// POURQUOI PAS DE REPLI. Emprunter celle d'une autre machine decale chaque
+/// fenetre. Mesure : un ecart de charge de +15 %, ordinaire entre deux
+/// machines reelles, fait passer le taux de fausses alarmes de 0,97 % a 2,60 %.
+/// Sans ligne ici, la machine n'est pas scoree — et c'est la bonne reponse.
+///
+/// CONSEQUENCE A CONNAITRE, absente du document d'integration : on ne peut pas
+/// scorer une machine le jour de son installation. Il faut d'abord une periode
+/// d'amorcage, pendant laquelle les fenetres sont enregistrees SANS score.
+model MlBaseline {
+  id         String     @id @default(uuid())
+  machineId  String
+  machine    Machine    @relation(fields: [machineId], references: [id], onDelete: Cascade)
+  sensorType SensorType @default(CURRENT)
+
+  /// Moyenne et ecart-type DES MOYENNES DE FENETRE — pas des releves bruts.
+  /// `features.py:fit_baseline` agrege `group["mean"]`, ddof=1.
+  mean     Float
+  std      Float
+  nWindows Int
+
+  /// Bornes de la periode d'amorcage. Une baseline sans provenance ne peut pas
+  /// etre jugee apres coup.
+  computedFrom DateTime
+  computedTo   DateTime
+
+  /// Le modele pour lequel cette reference a ete gelee. Changer de modele sans
+  /// changer de baseline est une decision, pas un defaut — mais elle doit etre
+  /// visible.
+  modelVersion String
+  frozenAt     DateTime @default(now())
+
+  @@unique([machineId, sensorType, modelVersion])
+}
+
+/// Une fenetre de 60 s, ses huit features, et le score qu'elles ont produit.
+///
+/// LES FEATURES SONT PERSISTEES, PAS SEULEMENT LE SCORE. C'est ce qui rend un
+/// reentrainement possible sans rien re-deriver, et c'est le correctif
+/// STRUCTUREL au probleme d'ecart entrainement/service : le jeu d'entrainement
+/// devient litteralement le journal de service, au lieu de deux
+/// implementations de la meme prose de part et d'autre du reseau.
+///
+/// Croissance : un pas de 10 s = 8 640 lignes par machine et par jour,
+/// ~950 Mo par machine et par an. Table simple d'abord ; hypertable
+/// TimescaleDB et compression au-dela de ~50 M de lignes.
+model MlWindowScore {
+  id         String     @id @default(uuid())
+  machineId  String
+  machine    Machine    @relation(fields: [machineId], references: [id], onDelete: Cascade)
+  /// Denormalise depuis la machine, meme raison que `ValidationRequest` : le
+  /// filtrage tenant s'applique a chaque lecture de ce flux.
+  companyId  String
+  sensorType SensorType @default(CURRENT)
+
+  windowStart DateTime
+  windowEnd   DateTime
+  nPoints     Int
+
+  mean      Float
+  std       Float
+  min       Float
+  max       Float
+  range     Float
+  slope     Float
+  deviation Float
+  deltaLag1 Float
+
+  /// NULL quand le sidecar etait injoignable. La fenetre est quand meme
+  /// ecrite : c'est ce qui permet de recuperer la periode ensuite, et un score
+  /// invente serait pire qu'un trou avoue.
+  anomalyScore Float?
+  /// Copies PAR LIGNE. Sans elles, un graphique trace apres un changement de
+  /// modele superpose d'anciens scores a une nouvelle ligne de seuil.
+  threshold    Float?
+  alert        Boolean?
+  modelVersion String?
+
+  /// La reference utilisee pour CETTE ligne. Le seul intrant gele hors de la
+  /// ligne ; l'enregistrer rend chaque ligne auto-explicative — meme principe
+  /// que l'instantane fige de `ValidationRequest`.
+  baselineMean Float
+  baselineStd  Float
+
+  /// `BOOTSTRAP` (amorcage, aucun score) · `SHADOW` (score, personne n'est
+  /// derange) · `ACTIVE` (le drapeau devient l'alarme produit).
+  mode      String
+  /// Le releve qui a clos la fenetre, quand il est connu.
+  eventId   String?
+  createdAt DateTime @default(now())
+
+  /// Idempotence. Un reessai apres expiration ne doit pas ecrire deux fois, et
+  /// un redemarrage deplace l'ancre du fenetrage — les fenetres de bordure
+  /// peuvent donc etre re-derivees.
+  ///
+  /// `windowStart` figure dans cette contrainte DELIBEREMENT : TimescaleDB
+  /// exige que la colonne de partitionnement appartienne a tout index unique.
+  /// Le retirer par souci de simplicite bloquerait la conversion en hypertable.
+  @@unique([machineId, sensorType, windowStart, modelVersion])
+  @@index([machineId, windowStart])
+  @@index([companyId, alert, windowStart])
+}
+
+// ============================================================================
+// TEMPS D'ARRET MACHINE — l'histoire des etats, et le motif de chaque arret
+//
+// POURQUOI CETTE TABLE EXISTE. `Machine.status` est un scalaire ECRASE SUR
+// PLACE : pas d'`updatedAt`, pas de lecture de l'etat precedent, aucune trace.
+// Le temps passe dans un etat etait donc IRRECUPERABLE — on savait ce qu'une
+// machine fait maintenant, jamais combien de temps elle a ete arretee ni
+// pourquoi.
+//
+// Mesure a l'appui de la conception : `Machine.status` peut MENTIR. MA-SK-02
+// affichait RUNNING alors que son dernier releve datait de 27 jours — le
+// registre de presence est en memoire, le serveur avait redemarre, la machine
+// n'a jamais ete declaree hors ligne. Aucun code ne doit repartir de cette
+// colonne au demarrage.
+// ============================================================================
+
+/// Ce que la machine faisait pendant une periode.
+///
+/// `TELEMETRY_LOSS` est une categorie A PART ENTIERE et non un arret : quand le
+/// boitier se tait, l'etat de la machine est INCONNU, pas « arretee ». Sur les
+/// donnees actuelles, 18 trous totalisent 55,9 h sur 116,8 h — 48 % du temps.
+/// Les compter comme des arrets ferait de la panne du boitier le plus long
+/// arret du parc.
+enum MachineStateCategory {
+  RUNNING
+  IDLE
+  ERROR
+  PLANNED_STOP
+  SLEEP
+  TELEMETRY_LOSS
+}
+
+/// D'ou vient le motif, ce qui dit ce qu'il vaut.
+///
+/// Un motif declare a l'avance (`PLANNED_STOP`, `SLEEP`) et un motif donne par
+/// un technicien apres coup (`TECHNICIAN`) ne sont pas la meme information ;
+/// les melanger dans une seule colonne rendrait impossible de dire lequel on
+/// regarde. `UNRESOLVED` est une REPONSE — « on a cherche, on ne sait pas » —
+/// et se distingue d'un `null` qui signifie « on n'a pas encore cherche ».
+enum StopReasonSource {
+  PLANNED_STOP
+  SLEEP
+  TECHNICIAN
+  /// Herite de la periode precedente, meme categorie et question deja posee.
+  INHERITED
+  UNRESOLVED
+}
+
+/// Une periode passee dans un etat, avec son motif.
+model MachineStateSpan {
+  id        String  @id @default(uuid())
+  machineId String
+  machine   Machine @relation(fields: [machineId], references: [id], onDelete: Cascade)
+  /// Denormalise depuis la machine, meme raison que `ValidationRequest` : le
+  /// cloisonnement tenant s'applique a chaque lecture de ce flux.
+  companyId String
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  category  MachineStateCategory
+  /// Ce que portait `Machine.status` a l'ouverture. Conserve pour pouvoir
+  /// expliquer un desaccord entre la ligne de temps et la colonne, sans avoir
+  /// a deviner lequel des deux a bouge.
+  rawStatus MachineStatus
+
+  startedAt   DateTime
+  /// `null` = periode EN COURS. Au plus une par machine, garanti par un index
+  /// unique PARTIEL qui ne peut pas s'ecrire en Prisma et vit dans le SQL de
+  /// la migration.
+  endedAt     DateTime?
+  /// Materialise, ecrit dans le MEME update que `endedAt`. Sans lui, toute
+  /// somme oblige a soustraire deux colonnes dont l'une est nullable, dans
+  /// chaque requete et dans chaque tableur exporte.
+  durationSec Int?
+
+  reasonSource        StopReasonSource?
+  /// `PlannedStopType` | 'SLEEP' | BREAKDOWN|MAINTENANCE|SHIFT_END|OTHER.
+  /// Chaine et non enum : trois vocabulaires distincts se rejoignent ici, et
+  /// un enum commun forcerait a les fusionner alors qu'ils ne sont pas
+  /// comparables.
+  reasonCode          String?
+  reasonText          String?
+  reasonAt            DateTime?
+  plannedStopId       String?
+  /// La question posee au technicien. `@unique` : une question porte sur UNE
+  /// periode, et c'est ce lien un-a-un qui permet de lire la reponse par
+  /// jointure au lieu de la recopier — donc sans qu'elles puissent diverger.
+  validationRequestId String?           @unique
+
+  /// Qui a ouvert : 'mqtt'|'liveness'|'sleep'|'planned'|'reset'|'watchdog'|'backfill:v1'.
+  /// Une periode inexplicable est une periode dont on ignore l'auteur.
+  openedBy         String
+  /// Fermee par la reprise au demarrage : la duree est une BORNE, pas une
+  /// mesure. Un consommateur qui l'ignore publie un chiffre faux sans le savoir.
+  closedByRecovery Boolean  @default(false)
+  createdAt        DateTime @default(now())
+
+  @@index([machineId, startedAt])
+  @@index([companyId, category, startedAt])
+  @@index([machineId, endedAt])
 }

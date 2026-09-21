@@ -1,0 +1,30 @@
+-- M3 — La cle etrangere manquante sur EscalationLevelUser.
+--
+-- `userId` ne referencait RIEN. Supprimer un compte laissait un destinataire
+-- fantome : le niveau notifiait un identifiant qui ne designait plus personne.
+-- Tant que l'affectation par machine doublait le routage, c'etait cosmetique.
+-- Depuis que l'escalade est le SEUL chemin de notification, un rang creve est
+-- une panne qui ne previent personne.
+--
+-- ON DELETE RESTRICT, ET NON CASCADE — le choix compte :
+--
+--   CASCADE  : supprimer un compte le retire des niveaux EN SILENCE. Le niveau
+--              peut devenir vide, et le trou n'apparait qu'au moment d'une
+--              panne, c'est-a-dire au pire moment.
+--   RESTRICT : la suppression echoue tant que la personne figure sur une
+--              echelle. On est oblige de l'en retirer explicitement — donc de
+--              decider qui la remplace.
+--
+-- Meme forme que pour un `AccessRole` porte par des comptes : la base refuse,
+-- et le controle applicatif explique quoi faire.
+--
+-- DONNEES VERIFIEES AVANT ECRITURE (base reelle) :
+--   9 lignes, 9 comptes existants, 0 ORPHELIN, 0 doublon
+-- La contrainte s'applique donc sans nettoyage prealable. Si un orphelin
+-- existait, cette instruction ECHOUERAIT et annulerait la migration — c'est le
+-- comportement voulu : mieux vaut refuser que rattacher au hasard.
+--
+-- Annulable par un DROP CONSTRAINT.
+
+-- AddForeignKey
+ALTER TABLE "EscalationLevelUser" ADD CONSTRAINT "EscalationLevelUser_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
