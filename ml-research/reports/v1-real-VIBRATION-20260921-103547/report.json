@@ -1,0 +1,841 @@
+{
+  "generated_at": "2026-09-21T10:35:47+00:00",
+  "config": {
+    "dataset": "v1-real",
+    "sensor": "VIBRATION",
+    "eval_machines": [
+      "MA-SK-02"
+    ],
+    "classes": [
+      "REAL_FAULT",
+      "VERIFIED_NORMAL"
+    ],
+    "guard_seconds": 0.0,
+    "alert_quantile": 0.99,
+    "windower": "datasets/v1/build.py \u2014 bord droit FERME, sans controle de bords, trie",
+    "model": null
+  },
+  "environment": {
+    "python": "3.12.3",
+    "numpy": "2.5.2",
+    "pandas": "3.0.6"
+  },
+  "detectors": [
+    {
+      "detector": "incumbent-rule(VIBRATION 0.8)",
+      "alert_quantile": 0.99,
+      "threshold_source": "natif : 0.8 (seuil produit)",
+      "window": {
+        "n": 15376,
+        "n_fault": 51,
+        "n_normal": 15325,
+        "prevalence": 0.003317,
+        "threshold": 0.8,
+        "tp": 35,
+        "fp": 0,
+        "fn": 16,
+        "precision": 1.0,
+        "recall": 0.6863,
+        "f1": 0.814,
+        "pr_auc": 0.9431,
+        "roc_auc": 0.9795,
+        "roc_auc_note": "trompeur a cette prevalence \u2014 lire pr_auc et precision",
+        "fp_rate": 0.0,
+        "fp_rate_ci95_on_effective_n": [
+          0.0,
+          0.0015
+        ],
+        "recall_at_zero_fa": 0.9412,
+        "normal_max_score": 0.424363,
+        "fault_median_score": 1.0
+      },
+      "episode": {
+        "n_episodes": 2,
+        "detected": 2,
+        "episode_recall": 1.0,
+        "episode_recall_ci95_jeffreys": [
+          0.3332,
+          1.0
+        ],
+        "ci_note": "Jeffreys sur n=2. Large parce que n est petit, pas par prudence.",
+        "per_episode": {
+          "59984209-06af-425f-a4b7-df92fc2efe45": {
+            "windows": 15,
+            "alerting": 12,
+            "detected": true
+          },
+          "9c3f8a71-7c97-4332-94b8-e8d0c5a29cd3": {
+            "windows": 36,
+            "alerting": 23,
+            "detected": true
+          }
+        }
+      },
+      "false_alarms": {
+        "fp_windows": 0,
+        "fp_clusters": 0,
+        "covered_days": 1.774,
+        "calendar_days": 4.173,
+        "fp_clusters_per_machine_day": 0.0,
+        "note": "jours OBSERVES, non calendaires : les trous de telemetrie sont retires. Les grappes fusionnent les fenetres alarmantes distantes de moins de 60 s."
+      },
+      "lead_time": {
+        "per_episode": {
+          "59984209-06af-425f-a4b7-df92fc2efe45": {
+            "lead_time_s": 90.0,
+            "episode_start_is_approximate": true
+          },
+          "9c3f8a71-7c97-4332-94b8-e8d0c5a29cd3": {
+            "lead_time_s": 150.0,
+            "episode_start_is_approximate": true
+          }
+        },
+        "median_lead_time_s": 120.0,
+        "floor_s": 60.0,
+        "floor_note": "une fenetre de 60 s ne peut pas alerter plus tot ; la regle a seuils, elle, s'applique a chaque trame (~2 s)"
+      }
+    },
+    {
+      "detector": "abs-deviation",
+      "alert_quantile": 0.99,
+      "threshold_source": "quantile 0.99 des scores d'entrainement",
+      "window": {
+        "n": 15376,
+        "n_fault": 51,
+        "n_normal": 15325,
+        "prevalence": 0.003317,
+        "threshold": 2.532023,
+        "tp": 39,
+        "fp": 212,
+        "fn": 12,
+        "precision": 0.1554,
+        "recall": 0.7647,
+        "f1": 0.2583,
+        "pr_auc": 0.7745,
+        "roc_auc": 0.9372,
+        "roc_auc_note": "trompeur a cette prevalence \u2014 lire pr_auc et precision",
+        "fp_rate": 0.01383,
+        "fp_rate_ci95_on_effective_n": [
+          0.00987,
+          0.019
+        ],
+        "recall_at_zero_fa": 0.7647,
+        "normal_max_score": 3.830434,
+        "fault_median_score": 11.596803
+      },
+      "episode": {
+        "n_episodes": 2,
+        "detected": 2,
+        "episode_recall": 1.0,
+        "episode_recall_ci95_jeffreys": [
+          0.3332,
+          1.0
+        ],
+        "ci_note": "Jeffreys sur n=2. Large parce que n est petit, pas par prudence.",
+        "per_episode": {
+          "59984209-06af-425f-a4b7-df92fc2efe45": {
+            "windows": 15,
+            "alerting": 13,
+            "detected": true
+          },
+          "9c3f8a71-7c97-4332-94b8-e8d0c5a29cd3": {
+            "windows": 36,
+            "alerting": 26,
+            "detected": true
+          }
+        }
+      },
+      "false_alarms": {
+        "fp_windows": 212,
+        "fp_clusters": 73,
+        "covered_days": 1.774,
+        "calendar_days": 4.173,
+        "fp_clusters_per_machine_day": 41.16,
+        "note": "jours OBSERVES, non calendaires : les trous de telemetrie sont retires. Les grappes fusionnent les fenetres alarmantes distantes de moins de 60 s."
+      },
+      "lead_time": {
+        "per_episode": {
+          "59984209-06af-425f-a4b7-df92fc2efe45": {
+            "lead_time_s": 80.0,
+            "episode_start_is_approximate": true
+          },
+          "9c3f8a71-7c97-4332-94b8-e8d0c5a29cd3": {
+            "lead_time_s": 160.0,
+            "episode_start_is_approximate": true
+          }
+        },
+        "median_lead_time_s": 120.0,
+        "floor_s": 60.0,
+        "floor_note": "une fenetre de 60 s ne peut pas alerter plus tot ; la regle a seuils, elle, s'applique a chaque trame (~2 s)"
+      }
+    },
+    {
+      "detector": "rolling-z",
+      "alert_quantile": 0.99,
+      "threshold_source": "quantile 0.99 des scores d'entrainement",
+      "window": {
+        "n": 15376,
+        "n_fault": 51,
+        "n_normal": 15325,
+        "prevalence": 0.003317,
+        "threshold": 3.149213,
+        "tp": 15,
+        "fp": 179,
+        "fn": 36,
+        "precision": 0.0773,
+        "recall": 0.2941,
+        "f1": 0.1224,
+        "pr_auc": 0.1889,
+        "roc_auc": 0.6796,
+        "roc_auc_note": "trompeur a cette prevalence \u2014 lire pr_auc et precision",
+        "fp_rate": 0.01168,
+        "fp_rate_ci95_on_effective_n": [
+          0.00824,
+          0.01672
+        ],
+        "recall_at_zero_fa": 0.1176,
+        "normal_max_score": 5.003253,
+        "fault_median_score": 1.706268
+      },
+      "episode": {
+        "n_episodes": 2,
+        "detected": 2,
+        "episode_recall": 1.0,
+        "episode_recall_ci95_jeffreys": [
+          0.3332,
+          1.0
+        ],
+        "ci_note": "Jeffreys sur n=2. Large parce que n est petit, pas par prudence.",
+        "per_episode": {
+          "59984209-06af-425f-a4b7-df92fc2efe45": {
+            "windows": 15,
+            "alerting": 8,
+            "detected": true
+          },
+          "9c3f8a71-7c97-4332-94b8-e8d0c5a29cd3": {
+            "windows": 36,
+            "alerting": 7,
+            "detected": true
+          }
+        }
+      },
+      "false_alarms": {
+        "fp_windows": 179,
+        "fp_clusters": 90,
+        "covered_days": 1.774,
+        "calendar_days": 4.173,
+        "fp_clusters_per_machine_day": 50.74,
+        "note": "jours OBSERVES, non calendaires : les trous de telemetrie sont retires. Les grappes fusionnent les fenetres alarmantes distantes de moins de 60 s."
+      },
+      "lead_time": {
+        "per_episode": {
+          "59984209-06af-425f-a4b7-df92fc2efe45": {
+            "lead_time_s": 70.0,
+            "episode_start_is_approximate": true
+          },
+          "9c3f8a71-7c97-4332-94b8-e8d0c5a29cd3": {
+            "lead_time_s": 160.0,
+            "episode_start_is_approximate": true
+          }
+        },
+        "median_lead_time_s": 115.0,
+        "floor_s": 60.0,
+        "floor_note": "une fenetre de 60 s ne peut pas alerter plus tot ; la regle a seuils, elle, s'applique a chaque trame (~2 s)"
+      }
+    }
+  ],
+  "sweep": [
+    {
+      "detector": "abs-deviation",
+      "alert_quantile": 0.99,
+      "threshold_source": "quantile 0.99 des scores d'entrainement",
+      "window": {
+        "n": 15376,
+        "n_fault": 51,
+        "n_normal": 15325,
+        "prevalence": 0.003317,
+        "threshold": 2.532023,
+        "tp": 39,
+        "fp": 212,
+        "fn": 12,
+        "precision": 0.1554,
+        "recall": 0.7647,
+        "f1": 0.2583,
+        "pr_auc": 0.7745,
+        "roc_auc": 0.9372,
+        "roc_auc_note": "trompeur a cette prevalence \u2014 lire pr_auc et precision",
+        "fp_rate": 0.01383,
+        "fp_rate_ci95_on_effective_n": [
+          0.00987,
+          0.019
+        ],
+        "recall_at_zero_fa": 0.7647,
+        "normal_max_score": 3.830434,
+        "fault_median_score": 11.596803
+      },
+      "episode": {
+        "n_episodes": 2,
+        "detected": 2,
+        "episode_recall": 1.0,
+        "episode_recall_ci95_jeffreys": [
+          0.3332,
+          1.0
+        ],
+        "ci_note": "Jeffreys sur n=2. Large parce que n est petit, pas par prudence.",
+        "per_episode": {
+          "59984209-06af-425f-a4b7-df92fc2efe45": {
+            "windows": 15,
+            "alerting": 13,
+            "detected": true
+          },
+          "9c3f8a71-7c97-4332-94b8-e8d0c5a29cd3": {
+            "windows": 36,
+            "alerting": 26,
+            "detected": true
+          }
+        }
+      },
+      "false_alarms": {
+        "fp_windows": 212,
+        "fp_clusters": 73,
+        "covered_days": 1.774,
+        "calendar_days": 4.173,
+        "fp_clusters_per_machine_day": 41.16,
+        "note": "jours OBSERVES, non calendaires : les trous de telemetrie sont retires. Les grappes fusionnent les fenetres alarmantes distantes de moins de 60 s."
+      },
+      "lead_time": {
+        "per_episode": {
+          "59984209-06af-425f-a4b7-df92fc2efe45": {
+            "lead_time_s": 80.0,
+            "episode_start_is_approximate": true
+          },
+          "9c3f8a71-7c97-4332-94b8-e8d0c5a29cd3": {
+            "lead_time_s": 160.0,
+            "episode_start_is_approximate": true
+          }
+        },
+        "median_lead_time_s": 120.0,
+        "floor_s": 60.0,
+        "floor_note": "une fenetre de 60 s ne peut pas alerter plus tot ; la regle a seuils, elle, s'applique a chaque trame (~2 s)"
+      }
+    },
+    {
+      "detector": "abs-deviation",
+      "alert_quantile": 0.995,
+      "threshold_source": "quantile 0.995 des scores d'entrainement",
+      "window": {
+        "n": 15376,
+        "n_fault": 51,
+        "n_normal": 15325,
+        "prevalence": 0.003317,
+        "threshold": 2.768301,
+        "tp": 39,
+        "fp": 118,
+        "fn": 12,
+        "precision": 0.2484,
+        "recall": 0.7647,
+        "f1": 0.375,
+        "pr_auc": 0.7745,
+        "roc_auc": 0.9372,
+        "roc_auc_note": "trompeur a cette prevalence \u2014 lire pr_auc et precision",
+        "fp_rate": 0.0077,
+        "fp_rate_ci95_on_effective_n": [
+          0.00508,
+          0.01206
+        ],
+        "recall_at_zero_fa": 0.7647,
+        "normal_max_score": 3.830434,
+        "fault_median_score": 11.596803
+      },
+      "episode": {
+        "n_episodes": 2,
+        "detected": 2,
+        "episode_recall": 1.0,
+        "episode_recall_ci95_jeffreys": [
+          0.3332,
+          1.0
+        ],
+        "ci_note": "Jeffreys sur n=2. Large parce que n est petit, pas par prudence.",
+        "per_episode": {
+          "59984209-06af-425f-a4b7-df92fc2efe45": {
+            "windows": 15,
+            "alerting": 13,
+            "detected": true
+          },
+          "9c3f8a71-7c97-4332-94b8-e8d0c5a29cd3": {
+            "windows": 36,
+            "alerting": 26,
+            "detected": true
+          }
+        }
+      },
+      "false_alarms": {
+        "fp_windows": 118,
+        "fp_clusters": 43,
+        "covered_days": 1.774,
+        "calendar_days": 4.173,
+        "fp_clusters_per_machine_day": 24.24,
+        "note": "jours OBSERVES, non calendaires : les trous de telemetrie sont retires. Les grappes fusionnent les fenetres alarmantes distantes de moins de 60 s."
+      },
+      "lead_time": {
+        "per_episode": {
+          "59984209-06af-425f-a4b7-df92fc2efe45": {
+            "lead_time_s": 80.0,
+            "episode_start_is_approximate": true
+          },
+          "9c3f8a71-7c97-4332-94b8-e8d0c5a29cd3": {
+            "lead_time_s": 160.0,
+            "episode_start_is_approximate": true
+          }
+        },
+        "median_lead_time_s": 120.0,
+        "floor_s": 60.0,
+        "floor_note": "une fenetre de 60 s ne peut pas alerter plus tot ; la regle a seuils, elle, s'applique a chaque trame (~2 s)"
+      }
+    },
+    {
+      "detector": "abs-deviation",
+      "alert_quantile": 0.999,
+      "threshold_source": "quantile 0.999 des scores d'entrainement",
+      "window": {
+        "n": 15376,
+        "n_fault": 51,
+        "n_normal": 15325,
+        "prevalence": 0.003317,
+        "threshold": 3.321999,
+        "tp": 39,
+        "fp": 18,
+        "fn": 12,
+        "precision": 0.6842,
+        "recall": 0.7647,
+        "f1": 0.7222,
+        "pr_auc": 0.7745,
+        "roc_auc": 0.9372,
+        "roc_auc_note": "trompeur a cette prevalence \u2014 lire pr_auc et precision",
+        "fp_rate": 0.00117,
+        "fp_rate_ci95_on_effective_n": [
+          0.0004,
+          0.00345
+        ],
+        "recall_at_zero_fa": 0.7647,
+        "normal_max_score": 3.830434,
+        "fault_median_score": 11.596803
+      },
+      "episode": {
+        "n_episodes": 2,
+        "detected": 2,
+        "episode_recall": 1.0,
+        "episode_recall_ci95_jeffreys": [
+          0.3332,
+          1.0
+        ],
+        "ci_note": "Jeffreys sur n=2. Large parce que n est petit, pas par prudence.",
+        "per_episode": {
+          "59984209-06af-425f-a4b7-df92fc2efe45": {
+            "windows": 15,
+            "alerting": 13,
+            "detected": true
+          },
+          "9c3f8a71-7c97-4332-94b8-e8d0c5a29cd3": {
+            "windows": 36,
+            "alerting": 26,
+            "detected": true
+          }
+        }
+      },
+      "false_alarms": {
+        "fp_windows": 18,
+        "fp_clusters": 6,
+        "covered_days": 1.774,
+        "calendar_days": 4.173,
+        "fp_clusters_per_machine_day": 3.38,
+        "note": "jours OBSERVES, non calendaires : les trous de telemetrie sont retires. Les grappes fusionnent les fenetres alarmantes distantes de moins de 60 s."
+      },
+      "lead_time": {
+        "per_episode": {
+          "59984209-06af-425f-a4b7-df92fc2efe45": {
+            "lead_time_s": 80.0,
+            "episode_start_is_approximate": true
+          },
+          "9c3f8a71-7c97-4332-94b8-e8d0c5a29cd3": {
+            "lead_time_s": 160.0,
+            "episode_start_is_approximate": true
+          }
+        },
+        "median_lead_time_s": 120.0,
+        "floor_s": 60.0,
+        "floor_note": "une fenetre de 60 s ne peut pas alerter plus tot ; la regle a seuils, elle, s'applique a chaque trame (~2 s)"
+      }
+    },
+    {
+      "detector": "abs-deviation",
+      "alert_quantile": 0.9999,
+      "threshold_source": "quantile 0.9999 des scores d'entrainement",
+      "window": {
+        "n": 15376,
+        "n_fault": 51,
+        "n_normal": 15325,
+        "prevalence": 0.003317,
+        "threshold": 3.878047,
+        "tp": 39,
+        "fp": 0,
+        "fn": 12,
+        "precision": 1.0,
+        "recall": 0.7647,
+        "f1": 0.8667,
+        "pr_auc": 0.7745,
+        "roc_auc": 0.9372,
+        "roc_auc_note": "trompeur a cette prevalence \u2014 lire pr_auc et precision",
+        "fp_rate": 0.0,
+        "fp_rate_ci95_on_effective_n": [
+          0.0,
+          0.0015
+        ],
+        "recall_at_zero_fa": 0.7647,
+        "normal_max_score": 3.830434,
+        "fault_median_score": 11.596803
+      },
+      "episode": {
+        "n_episodes": 2,
+        "detected": 2,
+        "episode_recall": 1.0,
+        "episode_recall_ci95_jeffreys": [
+          0.3332,
+          1.0
+        ],
+        "ci_note": "Jeffreys sur n=2. Large parce que n est petit, pas par prudence.",
+        "per_episode": {
+          "59984209-06af-425f-a4b7-df92fc2efe45": {
+            "windows": 15,
+            "alerting": 13,
+            "detected": true
+          },
+          "9c3f8a71-7c97-4332-94b8-e8d0c5a29cd3": {
+            "windows": 36,
+            "alerting": 26,
+            "detected": true
+          }
+        }
+      },
+      "false_alarms": {
+        "fp_windows": 0,
+        "fp_clusters": 0,
+        "covered_days": 1.774,
+        "calendar_days": 4.173,
+        "fp_clusters_per_machine_day": 0.0,
+        "note": "jours OBSERVES, non calendaires : les trous de telemetrie sont retires. Les grappes fusionnent les fenetres alarmantes distantes de moins de 60 s."
+      },
+      "lead_time": {
+        "per_episode": {
+          "59984209-06af-425f-a4b7-df92fc2efe45": {
+            "lead_time_s": 80.0,
+            "episode_start_is_approximate": true
+          },
+          "9c3f8a71-7c97-4332-94b8-e8d0c5a29cd3": {
+            "lead_time_s": 160.0,
+            "episode_start_is_approximate": true
+          }
+        },
+        "median_lead_time_s": 120.0,
+        "floor_s": 60.0,
+        "floor_note": "une fenetre de 60 s ne peut pas alerter plus tot ; la regle a seuils, elle, s'applique a chaque trame (~2 s)"
+      }
+    },
+    {
+      "detector": "rolling-z",
+      "alert_quantile": 0.99,
+      "threshold_source": "quantile 0.99 des scores d'entrainement",
+      "window": {
+        "n": 15376,
+        "n_fault": 51,
+        "n_normal": 15325,
+        "prevalence": 0.003317,
+        "threshold": 3.149213,
+        "tp": 15,
+        "fp": 179,
+        "fn": 36,
+        "precision": 0.0773,
+        "recall": 0.2941,
+        "f1": 0.1224,
+        "pr_auc": 0.1889,
+        "roc_auc": 0.6796,
+        "roc_auc_note": "trompeur a cette prevalence \u2014 lire pr_auc et precision",
+        "fp_rate": 0.01168,
+        "fp_rate_ci95_on_effective_n": [
+          0.00824,
+          0.01672
+        ],
+        "recall_at_zero_fa": 0.1176,
+        "normal_max_score": 5.003253,
+        "fault_median_score": 1.706268
+      },
+      "episode": {
+        "n_episodes": 2,
+        "detected": 2,
+        "episode_recall": 1.0,
+        "episode_recall_ci95_jeffreys": [
+          0.3332,
+          1.0
+        ],
+        "ci_note": "Jeffreys sur n=2. Large parce que n est petit, pas par prudence.",
+        "per_episode": {
+          "59984209-06af-425f-a4b7-df92fc2efe45": {
+            "windows": 15,
+            "alerting": 8,
+            "detected": true
+          },
+          "9c3f8a71-7c97-4332-94b8-e8d0c5a29cd3": {
+            "windows": 36,
+            "alerting": 7,
+            "detected": true
+          }
+        }
+      },
+      "false_alarms": {
+        "fp_windows": 179,
+        "fp_clusters": 90,
+        "covered_days": 1.774,
+        "calendar_days": 4.173,
+        "fp_clusters_per_machine_day": 50.74,
+        "note": "jours OBSERVES, non calendaires : les trous de telemetrie sont retires. Les grappes fusionnent les fenetres alarmantes distantes de moins de 60 s."
+      },
+      "lead_time": {
+        "per_episode": {
+          "59984209-06af-425f-a4b7-df92fc2efe45": {
+            "lead_time_s": 70.0,
+            "episode_start_is_approximate": true
+          },
+          "9c3f8a71-7c97-4332-94b8-e8d0c5a29cd3": {
+            "lead_time_s": 160.0,
+            "episode_start_is_approximate": true
+          }
+        },
+        "median_lead_time_s": 115.0,
+        "floor_s": 60.0,
+        "floor_note": "une fenetre de 60 s ne peut pas alerter plus tot ; la regle a seuils, elle, s'applique a chaque trame (~2 s)"
+      }
+    },
+    {
+      "detector": "rolling-z",
+      "alert_quantile": 0.995,
+      "threshold_source": "quantile 0.995 des scores d'entrainement",
+      "window": {
+        "n": 15376,
+        "n_fault": 51,
+        "n_normal": 15325,
+        "prevalence": 0.003317,
+        "threshold": 3.385525,
+        "tp": 12,
+        "fp": 103,
+        "fn": 39,
+        "precision": 0.1043,
+        "recall": 0.2353,
+        "f1": 0.1446,
+        "pr_auc": 0.1889,
+        "roc_auc": 0.6796,
+        "roc_auc_note": "trompeur a cette prevalence \u2014 lire pr_auc et precision",
+        "fp_rate": 0.00672,
+        "fp_rate_ci95_on_effective_n": [
+          0.00416,
+          0.01063
+        ],
+        "recall_at_zero_fa": 0.1176,
+        "normal_max_score": 5.003253,
+        "fault_median_score": 1.706268
+      },
+      "episode": {
+        "n_episodes": 2,
+        "detected": 2,
+        "episode_recall": 1.0,
+        "episode_recall_ci95_jeffreys": [
+          0.3332,
+          1.0
+        ],
+        "ci_note": "Jeffreys sur n=2. Large parce que n est petit, pas par prudence.",
+        "per_episode": {
+          "59984209-06af-425f-a4b7-df92fc2efe45": {
+            "windows": 15,
+            "alerting": 6,
+            "detected": true
+          },
+          "9c3f8a71-7c97-4332-94b8-e8d0c5a29cd3": {
+            "windows": 36,
+            "alerting": 6,
+            "detected": true
+          }
+        }
+      },
+      "false_alarms": {
+        "fp_windows": 103,
+        "fp_clusters": 59,
+        "covered_days": 1.774,
+        "calendar_days": 4.173,
+        "fp_clusters_per_machine_day": 33.26,
+        "note": "jours OBSERVES, non calendaires : les trous de telemetrie sont retires. Les grappes fusionnent les fenetres alarmantes distantes de moins de 60 s."
+      },
+      "lead_time": {
+        "per_episode": {
+          "59984209-06af-425f-a4b7-df92fc2efe45": {
+            "lead_time_s": 80.0,
+            "episode_start_is_approximate": true
+          },
+          "9c3f8a71-7c97-4332-94b8-e8d0c5a29cd3": {
+            "lead_time_s": 160.0,
+            "episode_start_is_approximate": true
+          }
+        },
+        "median_lead_time_s": 120.0,
+        "floor_s": 60.0,
+        "floor_note": "une fenetre de 60 s ne peut pas alerter plus tot ; la regle a seuils, elle, s'applique a chaque trame (~2 s)"
+      }
+    },
+    {
+      "detector": "rolling-z",
+      "alert_quantile": 0.999,
+      "threshold_source": "quantile 0.999 des scores d'entrainement",
+      "window": {
+        "n": 15376,
+        "n_fault": 51,
+        "n_normal": 15325,
+        "prevalence": 0.003317,
+        "threshold": 3.834049,
+        "tp": 10,
+        "fp": 24,
+        "fn": 41,
+        "precision": 0.2941,
+        "recall": 0.1961,
+        "f1": 0.2353,
+        "pr_auc": 0.1889,
+        "roc_auc": 0.6796,
+        "roc_auc_note": "trompeur a cette prevalence \u2014 lire pr_auc et precision",
+        "fp_rate": 0.00157,
+        "fp_rate_ci95_on_effective_n": [
+          0.00061,
+          0.00402
+        ],
+        "recall_at_zero_fa": 0.1176,
+        "normal_max_score": 5.003253,
+        "fault_median_score": 1.706268
+      },
+      "episode": {
+        "n_episodes": 2,
+        "detected": 2,
+        "episode_recall": 1.0,
+        "episode_recall_ci95_jeffreys": [
+          0.3332,
+          1.0
+        ],
+        "ci_note": "Jeffreys sur n=2. Large parce que n est petit, pas par prudence.",
+        "per_episode": {
+          "59984209-06af-425f-a4b7-df92fc2efe45": {
+            "windows": 15,
+            "alerting": 5,
+            "detected": true
+          },
+          "9c3f8a71-7c97-4332-94b8-e8d0c5a29cd3": {
+            "windows": 36,
+            "alerting": 5,
+            "detected": true
+          }
+        }
+      },
+      "false_alarms": {
+        "fp_windows": 24,
+        "fp_clusters": 16,
+        "covered_days": 1.774,
+        "calendar_days": 4.173,
+        "fp_clusters_per_machine_day": 9.02,
+        "note": "jours OBSERVES, non calendaires : les trous de telemetrie sont retires. Les grappes fusionnent les fenetres alarmantes distantes de moins de 60 s."
+      },
+      "lead_time": {
+        "per_episode": {
+          "59984209-06af-425f-a4b7-df92fc2efe45": {
+            "lead_time_s": 80.0,
+            "episode_start_is_approximate": true
+          },
+          "9c3f8a71-7c97-4332-94b8-e8d0c5a29cd3": {
+            "lead_time_s": 160.0,
+            "episode_start_is_approximate": true
+          }
+        },
+        "median_lead_time_s": 120.0,
+        "floor_s": 60.0,
+        "floor_note": "une fenetre de 60 s ne peut pas alerter plus tot ; la regle a seuils, elle, s'applique a chaque trame (~2 s)"
+      }
+    },
+    {
+      "detector": "rolling-z",
+      "alert_quantile": 0.9999,
+      "threshold_source": "quantile 0.9999 des scores d'entrainement",
+      "window": {
+        "n": 15376,
+        "n_fault": 51,
+        "n_normal": 15325,
+        "prevalence": 0.003317,
+        "threshold": 4.307637,
+        "tp": 9,
+        "fp": 6,
+        "fn": 42,
+        "precision": 0.6,
+        "recall": 0.1765,
+        "f1": 0.2727,
+        "pr_auc": 0.1889,
+        "roc_auc": 0.6796,
+        "roc_auc_note": "trompeur a cette prevalence \u2014 lire pr_auc et precision",
+        "fp_rate": 0.00039,
+        "fp_rate_ci95_on_effective_n": [
+          7e-05,
+          0.00221
+        ],
+        "recall_at_zero_fa": 0.1176,
+        "normal_max_score": 5.003253,
+        "fault_median_score": 1.706268
+      },
+      "episode": {
+        "n_episodes": 2,
+        "detected": 2,
+        "episode_recall": 1.0,
+        "episode_recall_ci95_jeffreys": [
+          0.3332,
+          1.0
+        ],
+        "ci_note": "Jeffreys sur n=2. Large parce que n est petit, pas par prudence.",
+        "per_episode": {
+          "59984209-06af-425f-a4b7-df92fc2efe45": {
+            "windows": 15,
+            "alerting": 5,
+            "detected": true
+          },
+          "9c3f8a71-7c97-4332-94b8-e8d0c5a29cd3": {
+            "windows": 36,
+            "alerting": 4,
+            "detected": true
+          }
+        }
+      },
+      "false_alarms": {
+        "fp_windows": 6,
+        "fp_clusters": 6,
+        "covered_days": 1.774,
+        "calendar_days": 4.173,
+        "fp_clusters_per_machine_day": 3.38,
+        "note": "jours OBSERVES, non calendaires : les trous de telemetrie sont retires. Les grappes fusionnent les fenetres alarmantes distantes de moins de 60 s."
+      },
+      "lead_time": {
+        "per_episode": {
+          "59984209-06af-425f-a4b7-df92fc2efe45": {
+            "lead_time_s": 80.0,
+            "episode_start_is_approximate": true
+          },
+          "9c3f8a71-7c97-4332-94b8-e8d0c5a29cd3": {
+            "lead_time_s": 170.0,
+            "episode_start_is_approximate": true
+          }
+        },
+        "median_lead_time_s": 125.0,
+        "floor_s": 60.0,
+        "floor_note": "une fenetre de 60 s ne peut pas alerter plus tot ; la regle a seuils, elle, s'applique a chaque trame (~2 s)"
+      }
+    }
+  ]
+}

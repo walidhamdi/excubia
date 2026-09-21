@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-09-21T10:32:09+00:00",
+  "generated_at": "2026-09-21T10:35:56+00:00",
   "config": {
     "dataset": "v1-real",
     "sensor": "CURRENT",
@@ -224,7 +224,7 @@
       }
     },
     {
-      "detector": "incumbent-rule",
+      "detector": "incumbent-rule(CURRENT 9.0)",
       "alert_quantile": 0.99,
       "threshold_source": "natif : 9.0 (seuil produit)",
       "window": {

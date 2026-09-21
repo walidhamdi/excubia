@@ -72,17 +72,38 @@ class ThresholdRuleDetector:
     column: str = "max"
     name: str = "incumbent-rule"
     binary: bool = False
-    #: Le seuil du PRODUIT, en amperes — `SENSOR_THRESHOLDS.current.peakBelow`
-    #: dans `apps/excubia-server/src/mqtt-gateway/sensor-thresholds.ts`.
+    #: Le seuil du PRODUIT, dans l'unite du capteur. Cette regle a un seuil
+    #: NATIF ; la mesurer a un quantile de ses scores d'entrainement, comme on
+    #: le fait pour un modele qui n'en a pas, la desavantage sans raison — et
+    #: desavantager la reference est la facon la plus commode de faire gagner
+    #: le modele.
     #:
-    #: Cette regle a un seuil NATIF : 9 A. La mesurer a un quantile de ses
-    #: scores d'entrainement, comme on le fait pour un modele qui n'a pas de
-    #: seuil naturel, la desavantage sans raison — et desavantager la
-    #: reference est la facon la plus commode de faire gagner le modele.
-    native_threshold: float | None = 9.0
+    #: **Il depend du capteur**, et l'oublier est une erreur silencieuse : un
+    #: seuil de 9 A applique a la VIBRATION, dont les valeurs valent ~0,2,
+    #: n'alerte jamais et fait afficher 0/2 episodes a une regle qui en trouve
+    #: 2/2. Rien ne plante ; le tableau ment.
+    native_threshold: float | None = None
 
     def score(self, frame: pd.DataFrame) -> np.ndarray:
         return frame[self.column].to_numpy(dtype=float)
+
+    @classmethod
+    def for_sensor(cls, sensor: str) -> "ThresholdRuleDetector":
+        """Recopie de `SENSOR_THRESHOLDS`, la source etant le TypeScript.
+
+        `apps/excubia-server/src/mqtt-gateway/sensor-thresholds.ts` :
+            current   : peakBelow    = 9      -> `classifyCurrent` rend OVERCURRENT a >= 9
+            vibration : anomalyAbove = 0.8    -> `classifyVibration` rend ANOMALY a > 0.8
+        """
+        thresholds = {"CURRENT": 9.0, "VIBRATION": 0.8}
+        key = sensor.upper()
+        if key not in thresholds:
+            raise KeyError(
+                f"aucun seuil produit connu pour {sensor!r} ; "
+                f"connus : {sorted(thresholds)}"
+            )
+        return cls(native_threshold=thresholds[key],
+                   name=f"incumbent-rule({key} {thresholds[key]})")
 
 
 @dataclass

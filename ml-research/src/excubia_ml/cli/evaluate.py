@@ -226,7 +226,11 @@ def main(argv=None) -> int:
         print(f"modele     : {manifest['model_version']} "
               f"(entraine sur {manifest.get('trained_on', '?')})")
     for key in [b for b in a.baseline.split(",") if b]:
-        detectors.append(BASELINES[key]())
+        # L'incumbent a besoin de SON capteur : son seuil en depend.
+        if key == "incumbent":
+            detectors.append(ThresholdRuleDetector.for_sensor(a.sensor))
+        else:
+            detectors.append(BASELINES[key]())
 
     ep_starts = None
     rows = []

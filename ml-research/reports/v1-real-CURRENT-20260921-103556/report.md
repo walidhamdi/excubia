@@ -1,6 +1,6 @@
 # Evaluation — v1-real / CURRENT
 
-**Genere le** 2026-09-21T10:32:09+00:00 · **machines d'evaluation** MA-SK-02 · **classes** REAL_FAULT, VERIFIED_NORMAL
+**Genere le** 2026-09-21T10:35:56+00:00 · **machines d'evaluation** MA-SK-02 · **classes** REAL_FAULT, VERIFIED_NORMAL
 
 ## Lire ce tableau
 
@@ -18,7 +18,7 @@
 |---|---|---|---|---|---|---|---|---|---|
 | `iforest:v2-current-20260825` | 0.701702 | **0.9522** | 5/5 | [0.6206, 1.0] | 1.0 | 0.8214 | 0 | 0.0 | 0.9464 |
 | `iforest:v2-current-20260825 (recalibre)` | 0.610592 | **0.9522** | 5/5 | [0.6206, 1.0] | 0.2379 | 0.9643 | 173 | 46.77 | 0.9464 |
-| `incumbent-rule` | 9.0 | **0.9826** | 5/5 | [0.6206, 1.0] | 1.0 | 0.9286 | 0 | 0.0 | 0.9643 |
+| `incumbent-rule(CURRENT 9.0)` | 9.0 | **0.9826** | 5/5 | [0.6206, 1.0] | 1.0 | 0.9286 | 0 | 0.0 | 0.9643 |
 | `abs-deviation` | 2.593384 | **0.947** | 5/5 | [0.6206, 1.0] | 0.2411 | 0.9643 | 170 | 32.12 | 0.9107 |
 | `rolling-z` | 3.260277 | **0.5424** | 5/5 | [0.6206, 1.0] | 0.2361 | 0.6071 | 110 | 34.37 | 0.3929 |
 | `flatline-rule` | 0.5 | **0.0036** | 0/5 | [0.0, 0.3794] | 0.0 | 0.0 | 66 | 23.1 | 0.0 |
@@ -52,7 +52,7 @@ Prevalence : **0.3639%** — 56 fenetres de panne contre 15334 verifiees normale
 
 - `iforest:v2-current-20260825` : mediane **70.0 s**
 - `iforest:v2-current-20260825 (recalibre)` : mediane **60.0 s**
-- `incumbent-rule` : mediane **70.0 s**
+- `incumbent-rule(CURRENT 9.0)` : mediane **70.0 s**
 - `abs-deviation` : mediane **60.0 s**
 - `rolling-z` : mediane **60.0 s**
 - `flatline-rule` : mediane **None s**
