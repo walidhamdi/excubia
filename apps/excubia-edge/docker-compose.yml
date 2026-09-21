@@ -1,37 +1,52 @@
-# Edge-context infrastructure for the Excubia Jetson runtime.
+# ============================================================================
+# excubia-edge — one container: Jetson FastAPI + MQTT publisher + OCR worker
 #
-# Owns the MQTT broker that the edge publishes to and the backend subscribes
-# from. In production each Jetson runs its own broker locally; in dev (single
-# machine, no real Jetson) this compose file gives the same shape so the
-# backend can connect to mqtt://localhost:1883 unchanged.
+# Self-contained per-app compose. Attaches to the SHARED external network
+# `excubia-network` so it can reach the `mosquitto` service running under
+# the backend compose by name (no host.docker.internal, no IPs).
 #
-# Bring up:
-#   cd apps/excubia-edge && docker compose up -d
+# Prerequisite (once per machine):
+#   docker network create excubia-network
 #
-# Configuration:
-#   - mosquitto.conf is mounted from this directory (read-only)
-#   - Anonymous access is allowed; this matches the historical Phase 0
-#     behavior. Production deployments should add password auth here.
-#
-# Backend wiring (in apps/excubia-server/.env):
-#   MQTT_BROKER_URL=mqtt://localhost:1883          # if running on same host
-#   MQTT_BROKER_URL=mqtt://<jetson-ip>:1883        # if the broker is on a Jetson
-#
-# Edge wiring (in apps/excubia-edge/.env or systemd EnvironmentFile):
-#   MQTT_HOST=localhost                            # default; edge runs alongside broker
-#   MQTT_PORT=1883
+# Bring up:   docker compose up -d --build
+# Open:       http://localhost:8080  (edge admin UI)
+# ============================================================================
 
 services:
-  mqtt:
-    image: eclipse-mosquitto:2
-    container_name: excubia-mqtt
-    restart: always
+  edge:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      # Bypass docker bridge during build — the edge Dockerfile does
+      # `pip install opencv-python-headless` (~90 MB) + apt-get which are
+      # bandwidth-sensitive.
+      network: host
+    image: excubia-edge:latest
+    container_name: excubia-edge
+    restart: unless-stopped
+    environment:
+      # Backend + edge now share `excubia-network` (external, defined below),
+      # so Docker DNS resolves `mosquitto` directly to the mosquitto container
+      # started by the backend compose. No host.docker.internal gymnastics.
+      MQTT_HOST: mosquitto
+      MQTT_PORT: 1883
+      EDGE_HOST: 0.0.0.0
+      EDGE_PORT: 8080
+      EDGE_LOG_LEVEL: INFO
     ports:
-      - "${MOSQUITTO_PORT:-1883}:1883"
-      - "${MOSQUITTO_WS_PORT:-9001}:9001"
+      - "${EDGE_PORT:-8080}:8080"
     volumes:
-      - ./mosquitto.conf:/mosquitto/config/mosquitto.conf
-      - excubia_mqtt:/mosquitto/data
+      # Writable state (config.json, camera assignments) survives restarts.
+      - excubia_edge_home:/var/lib/excubia-edge
+    networks:
+      - excubia-network
 
 volumes:
-  excubia_mqtt:
+  excubia_edge_home:
+
+networks:
+  # Same shared network as backend + frontend. Create once:
+  #   docker network create excubia-network
+  excubia-network:
+    external: true
+    name: excubia-network
