@@ -1,0 +1,60 @@
+# Le paquet de recherche ML d'Excubia.
+#
+# Ce fichier manquait, et c'est pour cela que le `uv sync` que TOUS les README
+# de l'arbre prescrivent echouait : il n'y avait aucun projet a synchroniser.
+# L'environnement existait — construit a la main, dans `.venv/` — mais rien ne
+# le decrivait, donc personne d'autre ne pouvait le reconstruire.
+#
+# Les versions sont EPINGLEES a ce que contient cet environnement, et non a la
+# derniere en date. C'est deliberе : cet environnement est celui qui a produit
+# tous les chiffres du depot. Un `uv sync` qui installerait scikit-learn 1.10
+# donnerait d'autres scores sans qu'aucune erreur ne le signale.
+[project]
+name = "excubia-ml-research"
+version = "0.1.0"
+description = "Fenetrage, features, simulateur et evaluation pour la detection de defauts Excubia"
+requires-python = "==3.12.*"
+
+dependencies = [
+  # === LE PLUS IMPORTANT ===
+  # Doit valoir manifest["sklearn_version"], sinon `Detector.load()` REFUSE de
+  # charger le modele — et c'est une bonne chose : depickler un estimateur
+  # d'une autre version REUSSIT et rend des nombres differents. Un detecteur
+  # qui se trompe en silence est pire qu'un detecteur en panne.
+  "scikit-learn==1.9.0",
+  # `slope` passe par np.polyfit -> lstsq sur une Vandermonde. Une autre
+  # version de numpy l'a deja deplacee d'un ULP (1,388e-16), ce que les tests
+  # de parite TypeScript mesurent a 1e-9 pres.
+  "numpy==2.5.2",
+  "scipy==1.18.1",
+  "joblib==1.6.0",
+  "pandas==3.0.6",
+  "pyarrow==25.0.1",
+  "matplotlib==3.11.2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest==9.1.1"]
+# Seul `demo_pipeline/mqtt_replay.py` en a besoin : hors du chemin par defaut.
+mqtt = ["paho-mqtt==2.1.0"]
+
+[project.scripts]
+excubia-dataset  = "excubia_ml.cli.dataset:main"
+excubia-train    = "excubia_ml.cli.train:main"
+excubia-evaluate = "excubia_ml.cli.evaluate:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/excubia_ml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# `src` rend `excubia_ml` importable sans `PYTHONPATH=src` devant chaque
+# commande ; `demo_pipeline` fait de meme pour `episode_eval` et
+# `build_dataset_v3`, que les tests atteignaient jusqu'ici par un
+# `sys.path.insert` ecrit a la main dans le fichier de test.
+pythonpath = ["src", "demo_pipeline"]
+addopts = "-q --strict-markers"

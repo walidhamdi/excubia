@@ -28,3 +28,8 @@ notebooks/datasets/v3/*/eval_set.parquet
 # Artefacts d'etape v3. Celui qui est DEPLOYE est suivi, lui, dans
 # apps/excubia-ml/models/v3-current-1m/ — c'est la copie qui compte.
 notebooks/datasets/v3/*/artifacts/*.joblib
+
+# Rapports d'evaluation : on suit LES CHIFFRES (report.json) et leur rendu
+# (report.md), pas les artefacts regenerables a partir d'eux.
+reports/*/scores.parquet
+reports/*/curves.png

@@ -8,16 +8,14 @@ alerts into a recall figure.
 
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
 import numpy as np
 import pandas as pd
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "demo_pipeline"))
-
-from episode_eval import (  # noqa: E402
+# `demo_pipeline` est sur le chemin via `pythonpath` dans pyproject.toml.
+# Avant, ce fichier l'y mettait lui-meme par `sys.path.insert` — ce qui
+# marchait depuis pytest et nulle part ailleurs.
+from episode_eval import (
     EPISODES_PER_FAULT,
     FAULTS,
     RUNNING_CODES,
