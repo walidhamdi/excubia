@@ -59,6 +59,101 @@ seuil `classifyCurrent` est à **9 A** (`src/mqtt-gateway/sensor-thresholds.ts`)
 
 ---
 
+## Scénario 2 — faire parler le modèle
+
+Le premier scénario montre la **règle à seuils**. Celui-ci montre le **modèle**,
+et surtout la différence entre les deux.
+
+### Pourquoi une autre machine
+
+`walid-01` n'a pas de baseline ML. `ml-baseline.service.ts` est catégorique :
+**pas de baseline, pas de score**, et jamais d'emprunt à une autre machine. Ses
+fenêtres sont écrites en `BOOTSTRAP` avec des colonnes de score nulles — un
+trou avoué plutôt qu'un score inventé.
+
+`MA-SK-02` en a une, gelée : `mean 3,2125 · std 1,4125 · 12 954 fenêtres`.
+C'est donc elle qui porte la démonstration ML. `demo-up.sh` câble les deux.
+
+> ⚠️ **`MlBaselineService.freeze()` n'a aucun appelant** dans tout le serveur —
+> ni endpoint, ni cron, ni script. Une machine ne peut donc pas sortir de
+> `BOOTSTRAP` sans une écriture manuelle en base. Les baselines de MA-SK-02 ont
+> été posées à la main. **C'est un manque réel, pas un réglage.**
+
+### 2a — défaut AU-DESSUS du seuil : le modèle confirme, il n'ouvre rien
+
+Déclencher à 12,5 A sur MA-SK-02. Mesuré :
+
+| Fenêtre | score | alerte | moyenne | écart |
+|---|---|---|---|---|
+| 12:18:16 | 0,5497 | non | 3,09 A | −0,08 σ |
+| **12:18:36** | **0,7330** | **oui** | 4,66 A | 1,02 σ |
+| 12:19:16 | 0,7139 | oui | 10,08 A | 4,86 σ |
+| 12:20:36 | 0,6679 | non | 3,67 A | 0,33 σ |
+
+Le modèle détecte. Il n'ouvre **pas** de second ordre, et le journal le dit :
+
+```
+[ML] MA-SK-02 — anomalie confirmee par le modele (score 0.733 > 0.702),
+le detecteur a seuils couvre deja cet episode : aucun ordre supplementaire
+```
+
+C'est `decideMlAlert` (`src/mqtt-gateway/ml-alert-policy.ts`) qui rend
+`suppressed-by-threshold`. **La précédence au seuil n'est pas esthétique** :
+le seuil tranche sur une trame (~2 s), le modèle sur une fenêtre de 60 s qu'il
+faut d'abord remplir. Quand les deux voient le même défaut, le seuil a toujours
+parlé le premier et son ordre existe déjà.
+
+### 2b — défaut SOUS le seuil : le modèle ouvre seul
+
+C'est le cas d'usage qui justifie le modèle. Régler le défaut à **7,5 A** :
+au-dessus de `runningBelow = 5` donc classé `PEAK`, mais sous
+`peakBelow = 9` donc **jamais** `OVERCURRENT`.
+
+```bash
+curl -X PUT http://localhost:3100/jetsons/<jid>/sensors/<sid> \
+  -H 'Content-Type: application/json' \
+  -d '{"faultValue":7.5,"faultAfterSec":5,"faultDurationSec":150}'
+curl -X POST http://localhost:3100/jetsons/<jid>/sensors/<sid>/trigger
+```
+
+Sur 120 trames : **77 `PEAK`, 43 `RUNNING`, zéro `OVERCURRENT`** (max 7,84 A).
+La règle est muette du début à la fin. Et l'ordre arrive quand même :
+
+```
+HIGH | OPEN | Anomalie detectee par le modele (IsolationForest
+v2-current-20260825) : score 0.704 > seuil 0.702, moyenne 5.01 A sur une
+fenetre de 60 s. Le detecteur a seuils n'a rien signale sur cette fenetre.
+```
+
+`HIGH`, non `CRITICAL` — le modèle signale une dérive, pas une urgence.
+
+### Ce que la trace dit vraiment, et qu'il faut dire aussi
+
+Pendant tout le plateau à 7,5 A, le modèle a scoré **0,61 à 0,68 — sous son
+propre seuil de 0,7017**. Il n'a franchi la barre qu'à **0,7035**, au moment où
+le défaut **redescendait**, sur une fenêtre mixte (moyenne 5,01 A, max 7,62 A).
+
+| t | moyenne fenêtre | écart | score | alerte |
+|---|---|---|---|---|
+| plateau | 7,57 A | 3,09 σ | 0,6159 | non |
+| plateau | 7,50 A | 3,04 σ | 0,6180 | non |
+| descente | 5,68 A | 1,75 σ | 0,7000 | non |
+| **descente** | **5,01 A** | **1,27 σ** | **0,7035** | **oui** |
+
+**Le modèle a détecté le changement, pas le niveau.** Un défaut soutenu à
+3 σ lui paraît « élevé mais plausible » — la baseline synthétique a un
+écart-type de 1,4125 parce que ses données sont trimodales (repos à 0,05 A,
+paliers à 3,2 et 4,4 A). Ce qui le fait réagir, c'est la fenêtre à cheval,
+dont l'écart-type et l'étendue sont élevés.
+
+Conséquence pratique : **sur un défaut lentement croissant, ce modèle alertera
+tard et pour la mauvaise raison.** C'est cohérent avec l'évaluation sur données
+réelles (`ml-research/learning/walkthroughs/02_first_real_evaluation.md`), où la
+règle à 9 A bat le modèle sur tous les axes. Le modèle n'est pas prêt à porter
+seul une décision d'exploitation.
+
+---
+
 ## Quand rien ne se passe
 
 Par ordre de fréquence.
