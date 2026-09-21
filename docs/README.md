@@ -60,6 +60,7 @@ jour ; ils servent de trace.
 |---|---|
 | [ml-accuracy-report-v3-2026-09-20.md](ml-accuracy-report-v3-2026-09-20.md) | `v3-current-1m` : pourquoi aucun taux d'exactitude n'y figure, et ce qui le remplace |
 | [ml-readiness-review-2026-08-04.md](ml-readiness-review-2026-08-04.md) | Le schéma peut-il nourrir un détecteur ? Instantané daté — **voir son addendum** |
+| [sensor-data-provenance.md](sensor-data-provenance.md) | Les huit capteurs simulés : lequel est mesuré, lequel est inventé, et pourquoi la distinction est un champ du code |
 
 ## Non indexés
 

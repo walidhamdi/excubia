@@ -50,5 +50,5 @@
   "simulated_horizon_seconds": 129600.0,
   "simulated_days_per_machine": 1.5,
   "windower": "window_stats (reference)",
-  "fit_seconds": 0.51
+  "fit_seconds": 0.48
 }
