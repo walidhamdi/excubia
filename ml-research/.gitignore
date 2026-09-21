@@ -1,0 +1,30 @@
+# Sorties de construction du jeu de donnees : regenerables par
+#   PYTHONPATH=src python notebooks/datasets/v2/build.py
+# Leur README les declarait deja ignorees ; elles ne l'etaient pas.
+notebooks/datasets/v2/training_features.parquet
+notebooks/datasets/v2/eval_set.parquet
+notebooks/datasets/v2/baseline.json
+notebooks/datasets/v2/dataset_v2_report.md
+
+# L'ARTEFACT DU MODELE EST SUIVI, LUI, et c'est deliberе :
+#   notebooks/datasets/v2/artifacts/isolation_forest_current.joblib
+#   notebooks/datasets/v2/artifacts/manifest.json
+# Un modele qui n'existe que sur une machine ne peut etre ni revu, ni annule,
+# ni reproduit. 2,3 Mo est un prix raisonnable pour cela.
+
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Datasets v3 : memes raisons que v2 ci-dessus, mais 80 Mo au lieu de 2.
+#   PYTHONPATH=src python demo_pipeline/build_dataset_v3.py
+# Les .json (baseline, build_report, manifest, episode_eval_report) restent
+# SUIVIS : ce sont eux qui portent les chiffres, et ils pesent 4 Ko.
+notebooks/datasets/v3/*/training_features.parquet
+notebooks/datasets/v3/*/eval_set.parquet
+
+# Artefacts d'etape v3. Celui qui est DEPLOYE est suivi, lui, dans
+# apps/excubia-ml/models/v3-current-1m/ — c'est la copie qui compte.
+notebooks/datasets/v3/*/artifacts/*.joblib

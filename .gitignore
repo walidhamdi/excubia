@@ -46,3 +46,13 @@ Thumbs.db
 .vscode/
 .idea/
 *.swp
+
+# VS Code "Local History" extension output — editor state, not source.
+.history/
+
+# Stale export of /docs. The folder itself is the source of truth.
+docs.zip
+
+# Pre-demo Postgres dumps (~20 Mo each). Regenerables par pg_dump ; les
+# garder ici ferait grossir le depot d'un instantane par repetition.
+_ml_demo_backups/
