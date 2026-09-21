@@ -54,7 +54,7 @@ services:
       - "${MOSQUITTO_PORT:-1883}:1883"
       - "${MOSQUITTO_WS_PORT:-9001}:9001"
     volumes:
-      - ./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./deploy/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
       - excubia_mosquitto:/mosquitto/data
     networks:
       - excubia-network

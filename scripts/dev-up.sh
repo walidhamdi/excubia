@@ -6,7 +6,7 @@
 # are detected and skipped, not restarted.
 #
 # Layout produced:
-#   docker  → apps/excubia-server/docker-compose.yml (db, redis, minio, grafana)
+#   docker  → apps/excubia-server/docker-compose.yml (postgres, mosquitto, minio)
 #   backend → node dist/main.js       → logs in /tmp/excubia-backend.log
 #   dash    → vite preview            → logs in /tmp/excubia-dashboard.log
 #
@@ -40,14 +40,31 @@ else
 fi
 
 # ---- 1. docker services ----------------------------------------------------
-c_head "1/3  Docker services (db + redis + minio + grafana)"
+c_head "1/3  Docker services (postgres + mosquitto + minio)"
 cd "$ROOT/apps/excubia-server"
+
+# Le reseau est declare `external: true` par LES CINQ composes (serveur,
+# dashboard, dashboard-ng, edge, ml) : docker refuse de demarrer tant qu'il
+# n'existe pas, et aucun script ne le creait. Premiere chose a faire, donc,
+# et idempotente.
+$DOCKER network create excubia-network >/dev/null 2>&1 \
+  && c_ok "reseau excubia-network cree" \
+  || c_skip "reseau excubia-network deja present"
+
+# === POURQUOI LES SERVICES SONT NOMMES UN PAR UN ===
+#
+# `docker compose up -d` demarrerait AUSSI le service `backend`, qui publie
+# :3001 — le port que ce script donne ensuite au processus node de l'hote.
+# Le second a se lier echoue, et le message ne dit pas que la cause est un
+# conteneur. Ce compose n'est plus « infra seule » ; il faut donc le dire.
+INFRA_SERVICES="postgres mosquitto minio"
 running=$($DOCKER ps --filter 'name=excubia-' --format '{{.Names}}' | wc -l)
 if [ "$running" -ge 3 ]; then
   c_skip "already up ($running excubia-* containers)"
 else
-  $DOCKER compose up -d >/dev/null
-  c_ok "up"
+  # shellcheck disable=SC2086
+  $DOCKER compose up -d $INFRA_SERVICES >/dev/null
+  c_ok "up ($INFRA_SERVICES)"
 fi
 
 # wait for postgres to accept connections
@@ -113,7 +130,7 @@ cat <<EOF
   Dashboard   http://localhost:4173
   Backend API http://localhost:3001
   MinIO UI    http://localhost:9090
-  Grafana     http://localhost:3000
+  MQTT        mqtt://localhost:1883
   DB          postgresql://excubia:excubia2026@localhost:5432/excubia
 
   Logs:  tail -f $BACKEND_LOG   /   tail -f $DASH_LOG

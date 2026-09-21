@@ -17,6 +17,10 @@
  *   SUPER_ADMIN_EMAIL     default super-admin@excubia.local
  *   SUPER_ADMIN_PASSWORD  default superadmin1234 (dev only — set it in prod)
  *   DEFAULT_COMPANY_NAME  default "Default Company"
+ *   CLIENT_ADMIN_EMAIL    default admin@excubia.local
+ *   CLIENT_ADMIN_PASSWORD default admin1234 (dev only)
+ *   SEED_TECHNICIAN_EMAIL default tech@excubia.local
+ *   SEED_TECHNICIAN_PASSWORD default tech1234 (dev only)
  *   SEED_JETSON_IP        default 192.168.1.30
  */
 import { PrismaClient } from '@prisma/client';
@@ -36,6 +40,20 @@ const SUPER_ADMIN_PASSWORD =
   process.env.SUPER_ADMIN_PASSWORD || 'superadmin1234';
 const DEFAULT_COMPANY_NAME =
   process.env.DEFAULT_COMPANY_NAME || 'Default Company';
+
+// `.env.example` les declare et `env.validation.ts` les valide en les
+// annotant « Seed-only (prisma/seed.ts) » depuis l'origine — mais ce
+// fichier ne les avait jamais lues : les poser n'avait aucun effet.
+const CLIENT_ADMIN_EMAIL =
+  process.env.CLIENT_ADMIN_EMAIL || 'admin@excubia.local';
+const CLIENT_ADMIN_PASSWORD = process.env.CLIENT_ADMIN_PASSWORD || 'admin1234';
+
+// Technicien de demonstration : l'application mobile a besoin d'un compte
+// TECHNICIAN assigne a une machine pour que le parcours « accepter puis
+// resoudre » existe. Le seed n'en creait aucun.
+const TECHNICIAN_EMAIL =
+  process.env.SEED_TECHNICIAN_EMAIL || 'tech@excubia.local';
+const TECHNICIAN_PASSWORD = process.env.SEED_TECHNICIAN_PASSWORD || 'tech1234';
 // Slug hard-coded so it matches the row the RBAC migration inserts.
 const DEFAULT_COMPANY_SLUG = 'default';
 
@@ -74,13 +92,13 @@ async function main() {
   // ---- CLIENT_ADMIN historique -------------------------------------------
   // `update` stays empty so an operator-changed password survives re-seeding;
   // companyId is only backfilled when the row does not have one yet.
-  const password = await bcrypt.hash('admin1234', BCRYPT_COST);
+  const password = await bcrypt.hash(CLIENT_ADMIN_PASSWORD, BCRYPT_COST);
   const admin = await prisma.user.upsert({
-    where: { email: 'admin@excubia.local' },
+    where: { email: CLIENT_ADMIN_EMAIL },
     update: {},
     create: {
       name: 'Admin',
-      email: 'admin@excubia.local',
+      email: CLIENT_ADMIN_EMAIL,
       password,
       role: 'CLIENT_ADMIN',
       zone: 'A',
@@ -110,6 +128,10 @@ async function main() {
       },
       companyId: company.id,
       zoneId: zone.id,
+      // Egalement dans `update` : reseeder une base existante doit lever le
+      // verrou, sinon une machine creee avant ce correctif reste muette.
+      learningMode: 'ACTIVE',
+      sleepMode: false,
     },
     create: {
       id: WALID_ID,
@@ -126,6 +148,21 @@ async function main() {
       },
       companyId: company.id,
       zoneId: zone.id,
+      // ═══ POURQUOI PAS LE DEFAUT (SHADOW, 30 jours) ═══
+      //
+      // `createAutoTicket` a trois verrous. Le premier est celui-ci : une
+      // machine en SHADOW enregistre l'evenement, incremente son compteur et
+      // renvoie `null`. La telemetrie circule, les `Event` s'ecrivent, le
+      // tableau de bord s'anime — et aucun ordre de reparation n'apparait
+      // jamais. C'est le pire mode de panne pour une installation neuve :
+      // tout a l'air vivant, rien ne se passe, et il faut trente jours pour
+      // que ca change.
+      //
+      // SHADOW reste le defaut du SCHEMA, et c'est juste : une machine de
+      // production doit observer avant d'agir. Mais walid-01 est la machine
+      // de demonstration du seed ; sa raison d'etre est de produire un ordre.
+      learningMode: 'ACTIVE',
+      sleepMode: false,
     },
   });
 
@@ -152,12 +189,102 @@ async function main() {
   const spareJetson =
     spare ?? (await prisma.jetson.create({ data: { label: 'Jetson de stock', source: 'seed' } }));
 
+  // ---- Technicien de demonstration ---------------------------------------
+  // Le seed ne creait que SUPER_ADMIN et CLIENT_ADMIN. Sans compte
+  // TECHNICIAN assigne a une machine, la moitie du parcours produit n'existe
+  // pas : personne ne peut accepter ni resoudre un ordre depuis le mobile.
+  const technicianPassword = await bcrypt.hash(
+    TECHNICIAN_PASSWORD,
+    BCRYPT_COST,
+  );
+  const technician = await prisma.user.upsert({
+    where: { email: TECHNICIAN_EMAIL },
+    // Meme convention que l'admin : le mot de passe n'est pas reecrit, pour
+    // qu'un changement fait par un operateur survive a un reseed.
+    update: { role: 'TECHNICIAN', companyId: company.id, isActive: true },
+    create: {
+      name: 'Technicien Demo',
+      email: TECHNICIAN_EMAIL,
+      password: technicianPassword,
+      role: 'TECHNICIAN',
+      zone: WALID_ZONE,
+      companyId: company.id,
+    },
+  });
+
+  await prisma.machineTechnician.upsert({
+    where: { machineId_userId: { machineId: WALID_ID, userId: technician.id } },
+    update: {},
+    create: { machineId: WALID_ID, userId: technician.id },
+  });
+
+  // ---- Politique d'escalade ----------------------------------------------
+  //
+  // ═══ LE TROISIEME VERROU DE `createAutoTicket` ═══
+  //
+  // Sans regle correspondante, l'ordre n'est pas seulement non notifie : il
+  // est REFUSE, et le journal le dit —
+  //
+  //   [ESCALADE MANQUANTE] Ordre REFUSE — walid-01 : aucune politique
+  //   d'escalade ne correspond a cette machine, personne ne serait prevenu.
+  //
+  // C'est un choix defendable — un ordre que personne ne recoit n'est pas un
+  // ordre — mais il rendait une installation neuve structurellement muette :
+  // le seed ne creait aucune regle, donc aucune machine seedee ne pouvait
+  // produire le moindre ordre, quel que soit son mode d'apprentissage.
+  //
+  // `machineId` la place au PALIER 0 de `findMatchingRule`, le plus
+  // specifique. Une regle qui NOMME la machine ne peut pas etre un hasard :
+  // une regle par zone ou par marque ajoutee plus tard ne la masquera pas.
+  //
+  // Pas d'upsert : il n'existe pas de contrainte unique sur
+  // (companyId, machineId), et en creer une pour le seed imposerait au
+  // produit une regle « une seule politique par machine » qu'il n'a pas.
+  const existingRule = await prisma.escalationRule.findFirst({
+    where: { companyId: company.id, machineId: WALID_ID },
+  });
+  if (!existingRule) {
+    await prisma.escalationRule.create({
+      data: {
+        name: 'Escalade walid-01',
+        companyId: company.id,
+        machineId: WALID_ID,
+        isActive: true,
+        levels: {
+          create: [
+            {
+              // `delayMinutes: 0` — le cron passe toutes les 30 s et compare
+              // `elapsedMinutes < delayMinutes` : le niveau 1 part donc au
+              // premier passage. C'est la personne de terrain ; la faire
+              // attendre n'a pas de sens.
+              name: 'Technicien de zone',
+              level: 1,
+              delayMinutes: 0,
+              channels: ['push'],
+              users: { create: [{ userId: technician.id }] },
+            },
+            {
+              name: 'Responsable',
+              level: 2,
+              delayMinutes: 10,
+              channels: ['push', 'email'],
+              users: { create: [{ userId: admin.id }] },
+            },
+          ],
+        },
+      },
+    });
+  }
+
   const walid = await prisma.machine.findUnique({ where: { id: WALID_ID } });
   console.log('Seed OK');
   console.log(`  SUPER_ADMIN   ${SUPER_ADMIN_EMAIL} / ${SUPER_ADMIN_PASSWORD}`);
-  console.log(`  CLIENT_ADMIN  admin@excubia.local / admin1234`);
+  console.log(`  CLIENT_ADMIN  ${CLIENT_ADMIN_EMAIL} / ${CLIENT_ADMIN_PASSWORD}`);
+  console.log(`  TECHNICIAN    ${TECHNICIAN_EMAIL} / ${TECHNICIAN_PASSWORD}`);
   console.log(`  Societe       "${company.name}" (${company.slug})`);
   console.log(`  Machines      walid-01 (matricule business ${walid?.matricule})`);
+  console.log(`                mode ${walid?.learningMode} — un defaut produit un ordre`);
+  console.log(`  Escalade      "Escalade walid-01" — N1 technicien (0 min), N2 admin (10 min)`);
   console.log(`  Flotte        Jetson walid-01 — alloue + lie, matricule ${WALID_ID}`);
   console.log(`                "Jetson de stock" — non alloue, matricule ${spareJetson.matricule}`);
   console.log(`                (le matricule est ce qui est FLASHE sur le boitier)`);

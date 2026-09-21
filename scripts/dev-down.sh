@@ -38,7 +38,7 @@ fi
 c_head "3/3  Docker services"
 cd "$ROOT/apps/excubia-server"
 if [ "${1:-}" = "--hard" ]; then
-  read -p "  ⚠  --hard will DELETE db/redis/minio/grafana volumes. Type YES: " confirm
+  read -p "  ⚠  --hard will DELETE the postgres + minio + mosquitto volumes. Type YES: " confirm
   if [ "$confirm" = "YES" ]; then
     $DOCKER compose down -v
     c_ok "stopped + volumes removed"
@@ -51,10 +51,14 @@ else
   c_ok "stopped (volumes kept — use --hard to also wipe data)"
 fi
 
+# Le compose de l'edge n'heberge plus de broker : mosquitto a rejoint celui
+# du serveur, arrete juste au-dessus. On arrete donc le service `edge`
+# lui-meme, s'il tourne — et seulement s'il tourne, pour que ce script reste
+# utilisable sur une machine qui n'a jamais lance l'edge.
 cd "$ROOT/apps/excubia-edge"
-if [ -f docker-compose.yml ] && $DOCKER ps --filter 'name=excubia-mqtt' --format '{{.Names}}' | grep -q excubia; then
+if [ -f docker-compose.yml ] && $DOCKER ps --filter 'name=excubia-edge' --format '{{.Names}}' | grep -q excubia; then
   $DOCKER compose down
-  c_ok "edge mqtt broker stopped"
+  c_ok "edge stopped"
 fi
 
 echo ""

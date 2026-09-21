@@ -504,9 +504,7 @@ export default function App() {
   if (screensaver) {
     return (
       <div onClick={() => setScreensaver(false)} style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: '#000', zIndex: 9999, cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
-        <video autoPlay loop muted playsInline poster="/excubia-logo.jpg" style={{ maxWidth: '60%', maxHeight: '60%', objectFit: 'contain', filter: 'drop-shadow(0 0 30px rgba(0,229,255,0.4))' }}>
-          <source src="/excubia-logo.mp4" type="video/mp4" />
-        </video>
+        <img src="/excubia-logo.jpg" alt="Excubia" style={{ maxWidth: '60%', maxHeight: '60%', objectFit: 'contain', filter: 'drop-shadow(0 0 30px rgba(0,229,255,0.4))' }} />
         <div style={{ marginTop: 24, fontSize: 36, fontWeight: 800, letterSpacing: 8, background: 'linear-gradient(90deg, #c8a84e, #f5d680, #c8a84e)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent', animation: 'textGlow 3s ease-in-out infinite' }}>EXCUBIA</div>
         <div style={{ fontSize: 14, letterSpacing: 6, color: '#00e5ff', fontWeight: 600, marginTop: 8 }}>FACTORY AI SUPERVISOR</div>
         <div style={{ position: 'absolute', bottom: 30, color: '#4a5e80', fontSize: 12, animation: 'textGlow 2s ease-in-out infinite' }}>Cliquez ou bougez la souris pour revenir</div>
@@ -520,9 +518,7 @@ export default function App() {
         <div style={{ width: 380, background: 'rgba(12,19,34,0.7)', backdropFilter: 'blur(20px)', border: '1px solid rgba(0,229,255,0.1)', borderRadius: 20, padding: 36, boxShadow: '0 20px 60px rgba(0,0,0,0.5)' }}>
           <div style={{ textAlign: 'center', marginBottom: 24 }}>
             <div style={{ width: 70, height: 70, margin: '0 auto 12px', borderRadius: 8, overflow: 'hidden' }}>
-              <video autoPlay loop muted playsInline poster="/excubia-logo.jpg" style={{ width: '100%', height: '100%', objectFit: 'contain' }}>
-                <source src="/excubia-logo.mp4" type="video/mp4" />
-              </video>
+              <img src="/excubia-logo.jpg" alt="Excubia" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
             </div>
             <div style={{ fontSize: 22, fontWeight: 800, letterSpacing: 4, background: 'linear-gradient(90deg, #c8a84e, #f5d680, #c8a84e)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>EXCUBIA</div>
             <div style={{ fontSize: 10, letterSpacing: 2, color: C.cy, marginTop: 4 }}>FACTORY AI SUPERVISOR</div>
@@ -544,9 +540,7 @@ export default function App() {
       <div style={{ width: window.innerWidth < 768 ? 60 : 230, background: 'rgba(12,19,34,0.8)', backdropFilter: 'blur(16px)', borderRight: '1px solid rgba(0,229,255,0.06)', display: 'flex', flexDirection: 'column', flexShrink: 0, transition: 'width 0.3s' }}>
        <div style={{ padding: '12px 16px 14px', borderBottom: `1px solid ${C.b}`, display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
           <div style={{ width: 80, height: 80, marginBottom: 4, borderRadius: 8, overflow: 'hidden' }}>
-            <video autoPlay loop muted playsInline poster="/excubia-logo.jpg" style={{ width: '100%', height: '100%', objectFit: 'contain', filter: 'drop-shadow(0 0 12px rgba(0,229,255,0.4))' }}>
-              <source src="/excubia-logo.mp4" type="video/mp4" />
-            </video>
+            <img src="/excubia-logo.jpg" alt="Excubia" style={{ width: '100%', height: '100%', objectFit: 'contain', filter: 'drop-shadow(0 0 12px rgba(0,229,255,0.4))' }} />
           </div>
           <div style={{ fontSize: window.innerWidth < 768 ? 10 : 16, fontWeight: 800, letterSpacing: window.innerWidth < 768 ? 1 : 4, background: 'linear-gradient(90deg, #c8a84e, #f5d680, #c8a84e)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent', textAlign: 'center' }}>{window.innerWidth < 768 ? 'EX' : 'EXCUBIA'}</div>
           {window.innerWidth >= 768 && <div style={{ fontSize: 8, letterSpacing: 2.5, color: C.cy, fontWeight: 600, marginTop: 1, textAlign: 'center' }}>FACTORY AI SUPERVISOR</div>}

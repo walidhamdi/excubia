@@ -1,48 +1,41 @@
-#!/bin/bash
-# Excubia — Lance toute la stack en dev
-# Usage: ./scripts/start-excubia.sh
+#!/usr/bin/env bash
+# ============================================================================
+# Excubia — start-excubia (OBSOLETE)
 #
-# Environment overrides (export before running, or set in ~/.excubia.env):
-#   ROOT                — repo root (default: $HOME/excubia)
-#   JETSON_SSH_HOST     — user@host for the MQTT tunnel (default: hamdi@192.168.10.13)
-#                         Empty string ("") disables the tunnel — use this when
-#                         MQTT runs locally via apps/excubia-edge/docker-compose.yml.
-#   JETSON_MQTT_PORT    — remote MQTT port on the Jetson (default: 1883)
-#   LOCAL_MQTT_PORT     — local tunnel-bound port (default: 1885)
+# Ce script decrivait une architecture qui n'existe plus. Il etait faux sur
+# six points a la fois, et chacun produisait un echec different :
 #
-# Containers are now split per repo context:
-#   apps/excubia-server/docker-compose.yml  — db, redis, minio, grafana
-#   apps/excubia-edge/docker-compose.yml    — mqtt (mosquitto)
-
+#   - ROOT=$HOME/excubia          le depot n'est plus forcement la
+#   - infra/ a la racine          supprime, un compose par application
+#   - mosquitto dans l'edge       le broker vit dans le compose du serveur
+#   - tunnel SSH vers le Jetson   192.168.10.13 est injoignable
+#   - `docker compose up -d`      demarre aussi `backend`, qui prend :3001
+#   - « db + redis + grafana »    ni redis ni grafana n'existent
+#
+# Le reparer aurait produit un quasi-doublon de dev-up.sh — et c'est
+# exactement la divergence de deux scripts jumeaux qui a cree ces six ecarts.
+# Il redirige donc, plutot que de mentir.
+# ============================================================================
 set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-ROOT="${ROOT:-$HOME/excubia}"
-JETSON_SSH_HOST="${JETSON_SSH_HOST:-hamdi@192.168.10.13}"
-JETSON_MQTT_PORT="${JETSON_MQTT_PORT:-1883}"
-LOCAL_MQTT_PORT="${LOCAL_MQTT_PORT:-1885}"
+cat <<EOF
+start-excubia.sh est obsolete. Deux scripts le remplacent :
 
-echo "========== EXCUBIA STARTUP =========="
+  ./scripts/demo-up.sh   demonstration complete — infra, backend, tableau de
+                         bord ET simulateur de boitiers. C'est celui-ci qu'il
+                         faut pour montrer le parcours defaut -> ordre.
 
-echo "[1/4] Démarrage Docker — server context (db + redis + minio + grafana) et edge context (mqtt)..."
-(cd "$ROOT/apps/excubia-server" && docker compose up -d)
-(cd "$ROOT/apps/excubia-edge"   && docker compose up -d)
+  ./scripts/dev-up.sh    developpement — infra, backend compile, apercu Vite.
+                         Pas de simulateur.
 
-if [ -n "$JETSON_SSH_HOST" ]; then
-  echo "[2/4] Tunnel MQTT vers Jetson ($JETSON_SSH_HOST:$JETSON_MQTT_PORT → localhost:$LOCAL_MQTT_PORT)..."
-  ssh -L "${LOCAL_MQTT_PORT}:localhost:${JETSON_MQTT_PORT}" "$JETSON_SSH_HOST" -N -f 2>/dev/null || true
-  echo "Tunnel OK"
-else
-  echo "[2/4] Tunnel MQTT désactivé (JETSON_SSH_HOST vide) — backend doit utiliser mqtt://localhost:1883"
+Arret des deux : ./scripts/dev-down.sh
+EOF
+
+if [ -t 0 ]; then
+  read -r -p $'\nLancer demo-up.sh maintenant ? [o/N] ' reply
+  case "$reply" in
+    [oOyY]*) exec "$ROOT/scripts/demo-up.sh" ;;
+  esac
 fi
-
-echo "[3/4] Backend NestJS..."
-cd "$ROOT/apps/excubia-server" && npm run start:dev &
-sleep 5
-
-echo "[4/4] Dashboard React..."
-cd "$ROOT/apps/excubia-dashboard" && npm run dev &
-
-echo "========== EXCUBIA READY =========="
-echo "Dashboard: http://localhost:5173"
-echo "Backend:   http://localhost:3001"
-echo "Mobile:    cd apps/excubia-mobile && npx expo start --web"
+exit 0
