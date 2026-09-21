@@ -1,0 +1,177 @@
+// Schema PROPRE au simulateur. Aucun lien avec celui d'Excubia : le simulateur
+// ne connait Excubia qu'a travers le contrat device (MQTT + enrolement HTTP),
+// exactement comme un vrai boitier.
+generator client {
+  provider = "prisma-client-js"
+  output   = "../node_modules/.prisma/client"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+/// Un boitier edge simule.
+///
+/// `matricule` est l'identite presentee a Excubia — la meme notion que sur un
+/// vrai Jetson. Elle peut etre GENEREE ici (Excubia l'attribue a l'enrolement)
+/// ou COLLEE depuis Excubia (boitier pre-declare par un SUPER_ADMIN).
+model VirtualJetson {
+  id        String  @id @default(uuid())
+  label     String
+  /// Vide tant que le device ne s'est pas enrole : c'est Excubia qui l'attribue.
+  matricule String? @unique
+
+  /// Graine de l'alea, pour que deux executions produisent la MEME suite.
+  ///
+  /// Null = alea non reproductible (le comportement d'avant). Renseignee, elle
+  /// rend comparables d'un run a l'autre les mesures de verification —
+  /// autocorrelation, features glissantes —, ce qui est la condition pour
+  /// qu'elles veuillent dire quelque chose. Chaque capteur en derive son
+  /// propre flux : sans cela, l'ordre d'ordonnancement des timers deciderait
+  /// des valeurs.
+  seed Int?
+
+  /// Cible : chaque device peut viser un environnement different.
+  mqttHost         String
+  mqttPort         Int    @default(1883)
+  apiUrl           String
+  enrollmentSecret String
+
+  /// 2 s : Excubia tolere ~2,5 intervalles de silence, avec un plancher de
+  /// 5 s. A 2 s le seuil vaut donc 5 s et une extinction se voit en 5-7 s.
+  /// Le vrai edge, lui, bat toutes les 30 s et obtient 75 s — le seuil suit
+  /// la cadence de chaque appareil, il n'y a pas de valeur unique a choisir.
+  heartbeatIntervalMs Int @default(2000)
+
+  /// stopped | online. « offline » n'est pas un etat du simulateur : c'est ce
+  /// qu'Excubia DEDUIT apres un silence prolonge. Le simuler ici mentirait sur
+  /// la nature de l'information.
+  status String @default("stopped")
+
+  lastError     String?
+  lastStartedAt DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  sensors VirtualSensor[]
+}
+
+/// Un capteur porte par un boitier simule.
+///
+/// `type` correspond au segment de topic consomme par Excubia
+/// (`excubia/machines/{matricule}/{type}`) : current, vibration, tower,
+/// vision, ou tout type libre stocke tel quel.
+model VirtualSensor {
+  id       String        @id @default(uuid())
+  jetsonId String
+  jetson   VirtualJetson @relation(fields: [jetsonId], references: [id], onDelete: Cascade)
+
+  type String
+  unit String?
+
+  /// 2 s : Excubia declare une machine eteinte apres ~2,5 intervalles de
+  /// silence. A 2 s la detection tombe sous les 5 s ; a 5 s elle prendrait
+  /// 12 s. C'est la CADENCE qui fixe la reactivite, pas un seuil arbitraire.
+  publishIntervalMs Int @default(2000)
+
+  /// Profil de la valeur nominale : le generateur tire uniformement dans
+  /// [baselineMin, baselineMax] puis ajoute un bruit de +/- noise.
+  baselineMin Float @default(0)
+  baselineMax Float @default(100)
+  /// Ecart-type STATIONNAIRE du signal — pas l'echelle de l'innovation.
+  /// Voir `reading-generator.ts` : confondre les deux ferait franchir les
+  /// seuils d'alarme d'Excubia par un capteur pourtant sain.
+  noise       Float @default(2)
+
+  /// Coefficient de MEMOIRE de l'AR(1) : next = mu + phi(prev - mu) + sigma.eps
+  ///
+  /// 0   = sans memoire, le bruit blanc d'avant ce lot (filet de securite).
+  /// 0.9 = une perturbation met ~10 mesures a s'effacer.
+  ///
+  /// C'est ce qui donne au signal une autocorrelation. Sans lui, moyenne,
+  /// ecart-type et pente glissants s'ecrasent sur des constantes et un modele
+  /// d'apprentissage n'a rien a lire.
+  phi Float @default(0.9)
+
+  /// Nature de la panne : none | spike | drift | dropout | target.
+  /// `target` emet une valeur FIXE franchement au-dela du seuil d'alarme —
+  /// deterministe, la ou `spike` ne touche qu'une publication sur dix.
+  anomalyMode   String @default("none")
+  /// Amplitude du spike / pente de la derive, selon le mode.
+  anomalyFactor Float  @default(3)
+  /// Valeur emise en mode `target`. Null = repli sur baselineMax x anomalyFactor.
+  faultValue    Float?
+
+  /// ---- Planification de la panne ----------------------------------------
+  ///
+  /// Un capteur est SAIN tant que `faultArmedAt` est null : la panne n'existe
+  /// que sur decision explicite. `faultArmedAt` est l'instant d'armement, et
+  /// tout le reste se calcule a partir de lui — rien n'est stocke sur l'etat
+  /// courant, qui se deduit de l'horloge et ne peut donc pas se desynchroniser.
+  ///
+  /// Ligne du temps :  armement ──(faultAfterSec)──► PANNE ──(faultDurationSec)──► sain
+  /// avec `faultRepeatSec`, le cycle panne/sain se repete a cette periode.
+  faultArmedAt     DateTime?
+  /// Delai avant declenchement, en secondes depuis l'armement. 0 = immediat.
+  faultAfterSec    Int       @default(0)
+  /// Duree de la panne en secondes. Null = jusqu'a reinitialisation manuelle.
+  faultDurationSec Int?
+  /// Periode de repetition du cycle. Null = panne unique.
+  faultRepeatSec   Int?
+
+  enabled Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([jetsonId])
+}
+
+/// VERITE TERRAIN d'une panne injectee.
+///
+/// A ne pas confondre avec `VirtualSensor`, qui porte le PLAN : une ligne par
+/// capteur, mutable, au present. Ici c'est l'HISTOIRE : N lignes, immuables une
+/// fois closes, au passe. Les confondre est exactement ce qui fait perdre
+/// l'historique — chaque rearmement ecrase le plan precedent, et avec lui tout
+/// ce qu'on savait de la panne qu'il a produite.
+model FaultInjectionEpisode {
+  id String @id @default(uuid())
+
+  /// ---- Rattachement : COPIE, sans cle etrangere ---------------------------
+  ///
+  /// AUCUNE RELATION PRISMA, ET C'EST VOULU. `VirtualSensor` est en `Cascade`
+  /// depuis `VirtualJetson` : une cle etrangere ferait disparaitre toute la
+  /// verite terrain d'un boitier le jour ou on le supprime. Un episode est un
+  /// FAIT ; il doit survivre a la configuration qui l'a produit.
+
+  /// Identite LOCALE, jamais nulle.
+  jetsonId   String
+  /// LA cle qui traverse vers Excubia : matricule -> Jetson -> Machine.
+  /// Nullable parce qu'un boitier non encore enrole n'en a pas.
+  matricule  String?
+  /// `sensorType` n'est pas une identite : rien n'interdit deux capteurs de
+  /// meme type sur un boitier. Gratuit maintenant, impossible a reconstituer
+  /// apres coup.
+  sensorId   String
+  /// 'current' | 'vibration' | 'tower' — tel qu'emis sur MQTT. La conversion
+  /// vers l'enum `SensorType` d'Excubia se fait a l'analyse.
+  sensorType String
+
+  /// target | drift | dropout | spike. Sans lui, la verite terrain dit
+  /// « anormal » sans dire de quelle facon.
+  faultMode  String
+
+  /// CALCULE par `faultStateAt`, jamais observe au tick : la detection tombe a
+  /// un tick, donc jusqu'a `publishIntervalMs` apres l'instant reel. Cet
+  /// instant, lui, est exact — et c'est lui qui decidera quelles fenetres
+  /// capteurs sont etiquetees « panne ».
+  startedAt  DateTime
+  /// Null tant que l'episode court.
+  endedAt    DateTime?
+
+  createdAt  DateTime @default(now())
+
+  @@index([matricule, startedAt])
+  @@index([endedAt])
+}

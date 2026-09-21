@@ -1,0 +1,50 @@
+# ============================================================================
+# excubia-dashboard-ng — un conteneur : nginx servant le build Angular
+#
+# Autonome : aucune dependance d'infrastructure. nginx proxifie /api et
+# /socket.io vers le backend, le navigateur ne parle donc qu'a une seule
+# origine (pas de CORS).
+#
+# Prerequis : construire le bundle sur l'hote (voir Dockerfile).
+#   nvm use && npm ci && npm run build
+#
+# Demarrage :  docker compose up -d --build
+# Ouvrir :     http://localhost:8089
+#
+# Le port 8089 evite la collision avec le dashboard React (8088) : les deux
+# applications tournent en parallele sur la meme API jusqu'a la parite.
+# ============================================================================
+
+services:
+  frontend-ng:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      # Meme contournement que le backend — on evite le bridge docker.
+      network: host
+    image: excubia-frontend-ng:latest
+    container_name: excubia-frontend-ng
+    restart: unless-stopped
+    environment:
+      # Cible du reverse proxy, evaluee au DEMARRAGE (pas a la compilation).
+      # Depuis le reseau `excubia-network`, le backend est joignable par son
+      # nom de service. Pour un backend reste sur l'hote :
+      #   BACKEND_URL=http://host.docker.internal:3001 docker compose up -d
+      BACKEND_URL: ${BACKEND_URL:-http://excubia-backend:3001}
+    extra_hosts:
+      # Permet a `host.docker.internal` de fonctionner sous Linux, ou il n'est
+      # pas resolu nativement — utile quand le backend tourne hors conteneur.
+      - "host.docker.internal:host-gateway"
+    ports:
+      # Hote 8089 → conteneur 80.
+      - "${FRONTEND_NG_PORT:-8089}:80"
+    networks:
+      - excubia-network
+
+networks:
+  # Partage avec les composes backend + edge pour la resolution de services
+  # entre composes. Cree une fois avec :
+  #   docker network create excubia-network
+  excubia-network:
+    external: true
+    name: excubia-network

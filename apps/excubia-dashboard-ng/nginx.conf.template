@@ -1,0 +1,73 @@
+# ============================================================================
+# nginx pour le dashboard Angular conteneurise
+#
+# Deux roles :
+#
+# 1. FALLBACK SPA — `try_files $uri $uri/ /index.html`. Sans cette ligne, un
+#    rechargement dur sur /machines demanderait a nginx un fichier
+#    /usr/share/nginx/html/machines qui n'existe pas → 404. Avec elle, nginx
+#    sert index.html, le routeur Angular lit location.pathname et rend la
+#    bonne page. `ng serve` a ce repli integre, pas nginx en production.
+#
+# 2. REVERSE PROXY vers l'API — c'est LA difference avec le dashboard React,
+#    qui embarquait une URL absolue (VITE_API_URL) dans son bundle. Ici le
+#    build de production cible `/api`, une origine RELATIVE. Consequences :
+#      - plus de CORS : navigateur et API partagent la meme origine ;
+#      - changer de backend ne demande plus de reconstruire le bundle, juste
+#        de redemarrer le conteneur avec un autre BACKEND_URL ;
+#      - la connexion socket.io emprunte le meme chemin, donc aucune seconde
+#        origine a autoriser.
+#
+# Fichier `.template` : nginx:alpine substitue les ${VARIABLES} au demarrage
+# (docker-entrypoint.d/20-envsubst-on-templates.sh). C'est l'equivalent du
+# `VITE_API_URL` passe en argument de build cote React, mais evalue au
+# DEMARRAGE et non a la compilation.
+# ============================================================================
+server {
+  listen 80;
+  server_name _;
+
+  root /usr/share/nginx/html;
+  index index.html;
+
+  # Compression : le bundle initial fait ~570 kB brut pour ~143 kB transferes.
+  gzip on;
+  gzip_types text/plain text/css application/javascript application/json image/svg+xml;
+  gzip_min_length 1024;
+
+  # API — proxy vers le backend NestJS.
+  location /api/ {
+    proxy_pass ${BACKEND_URL}/;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+  }
+
+  # socket.io — meme backend, mais l'upgrade WebSocket exige ces en-tetes.
+  # Sans `Upgrade`/`Connection`, la connexion retomberait indefiniment en
+  # polling long, et le temps reel serait silencieusement degrade.
+  location /socket.io/ {
+    proxy_pass ${BACKEND_URL}/socket.io/;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_read_timeout 7d;
+  }
+
+  # Assets a nom hache : cache long, invalidation automatique au rebuild.
+  location ~* \.(js|css|woff2?|png|jpg|jpeg|svg|ico)$ {
+    expires 1y;
+    add_header Cache-Control "public, immutable";
+    try_files $uri =404;
+  }
+
+  # Repli SPA — toute URL inconnue renvoie index.html.
+  location / {
+    try_files $uri $uri/ /index.html;
+  }
+}

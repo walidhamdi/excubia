@@ -1,0 +1,20 @@
+{
+  "_source": "apps/excubia-server/src/machines/machine-enrollment.service.ts — contrat SERVEUR",
+  "_endpoint": "POST {apiUrl}/jetsons/enroll",
+  "_header": "x-enrollment-secret",
+  "_note": "Le vrai edge est en RETARD sur ce contrat : il appelle encore /machines/register sans secret, et recoit 401. Le simulateur suit le contrat serveur — reproduire le bug ne permettrait de tester rien du tout.",
+  "request": {
+    "name": "walid-01",
+    "jetsonIp": "192.168.1.40",
+    "sensors": ["current", "vibration", "tower", "vision"]
+  },
+  "responseShape": {
+    "id": "<uuid>",
+    "matricule": "<uuid attribue par Excubia>",
+    "label": "walid-01",
+    "status": "UNALLOCATED",
+    "online": false,
+    "companyId": null,
+    "machineId": null
+  }
+}

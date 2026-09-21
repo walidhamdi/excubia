@@ -1,0 +1,9 @@
+{
+  "_source": "apps/excubia-server/src/mqtt-gateway/mqtt-gateway.service.ts — champs lus par chaque handler",
+  "_topic": "excubia/machines/{matricule}/{type}",
+  "_note": "JAMAIS emis par le vrai edge (qui ne publie que heartbeat et vision). Valides contre le contrat SERVEUR, pas contre une capture.",
+  "current": { "rms": 12.4, "value": 12.4, "unit": "A", "timestamp": 1785600000.123 },
+  "vibration": { "anomaly_score": 0.42, "unit": "g", "timestamp": 1785600000.123 },
+  "tower": { "red": false, "orange": false, "green": true, "timestamp": 1785600000.123 },
+  "generic": { "value": 47.3, "unit": "degC", "timestamp": 1785600000.123 }
+}

@@ -1,0 +1,18 @@
+{
+  "_source": "apps/excubia-edge/excubia_edge/app.py:745-761 — derive du code, non capture",
+  "_topic": "excubia/jetsons/{matricule}/heartbeat",
+  "_intervalMs": 30000,
+  "_note": "machine_id porte le matricule : sur les boitiers migres, l'ancien Machine.id EST le matricule. Le nom du champ est conserve tel quel — le renommer serait une derive.",
+  "payload": {
+    "machine_id": "2ea5a4dd-5c72-4955-a7c5-90307fdb02f8",
+    "machine_name": "walid-01",
+    "timestamp": 1785600000.123,
+    "uptime_seconds": 3600,
+    "cpu_temp_c": 51.5,
+    "cpu_percent": 12.4,
+    "memory_percent": 38.2,
+    "cameras_configured": 1,
+    "ocr_active": true,
+    "status": "online"
+  }
+}

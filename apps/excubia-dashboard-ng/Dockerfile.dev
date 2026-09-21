@@ -1,0 +1,41 @@
+# ============================================================================
+# excubia-dashboard-ng — image de DEVELOPPEMENT
+#
+# Meme esprit que le compose dev du dashboard React : le conteneur reste
+# INACTIF, on entre dedans et on lance le serveur a la main.
+#
+#   docker compose -f docker-compose.dev.yml up -d
+#   docker exec -it excubia-frontend-ng bash
+#     ng serve
+#
+# POURQUOI le CLI est installe dans l'IMAGE et les dependances au DEMARRAGE :
+# `node_modules` est un volume nomme monte sur /app/node_modules. Tout ce qui
+# y serait installe a la construction serait MASQUE par ce volume au premier
+# demarrage — piege Docker classique. Le CLI global, lui, vit dans
+# /usr/local/lib/node_modules, hors du chemin monte : il survit, et `ng` est
+# donc une vraie commande, pas un `npx` qui retelechargerait.
+# ============================================================================
+
+FROM node:24
+
+# Version alignee sur celle du projet (package.json) pour que le CLI global et
+# les paquets locaux ne divergent jamais.
+RUN npm install -g @angular/cli@21
+
+WORKDIR /app
+
+# Confort du shell interactif : fonction `ng` cablee sur --host, et rappel des
+# commandes a l'ouverture du shell. Fichier separe plutot qu'un `printf`
+# multi-ligne — l'echappement y etait fragile et cassait silencieusement.
+COPY docker-bashrc.dev.sh /root/.bashrc
+
+COPY docker-entrypoint.dev.sh /usr/local/bin/docker-entrypoint.dev.sh
+RUN chmod +x /usr/local/bin/docker-entrypoint.dev.sh
+
+EXPOSE 4200
+
+# L'entrypoint installe les dependances si le volume est vide, PUIS passe la
+# main a la commande du compose (`sleep infinity`) : quand vous entrez dans le
+# conteneur, `ng serve` demarre immediatement au lieu d'attendre un npm ci.
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.dev.sh"]
+CMD ["sleep", "infinity"]

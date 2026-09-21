@@ -1,0 +1,15 @@
+{
+  "_source": "apps/excubia-edge/excubia_edge/app.py:627-636 — derive du code, non capture",
+  "_topicReal": "excubia/machines/{machine_name}/vision",
+  "_topicSimulator": "excubia/machines/{matricule}/vision",
+  "_note": "errorCode ET error_code sont TOUS DEUX presents dans le payload reel. Redondance heritee : le handler vision lit error_code, le handler tower lit errorCode || error_code. On la reproduit — la supprimer serait une derive.",
+  "payload": {
+    "errorCode": "404",
+    "error_code": "404",
+    "error_text": "ERROR #404",
+    "error_description": "Bourrage applicateur | Ligne 3",
+    "source": "ocr_screen",
+    "priority": 70,
+    "state": "ERROR"
+  }
+}

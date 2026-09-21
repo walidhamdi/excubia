@@ -1,0 +1,29 @@
+/**
+ * Ordre des couches CSS.
+ *
+ * Declare AVANT tout import pour que la cascade soit deterministe : une regle
+ * applicative l'emporte sur le theme PrimeNG sans recourir a `!important`,
+ * quel que soit l'ordre d'injection des styles par le bundler.
+ */
+@layer theme, base, primeng, app;
+
+@layer base {
+  :root {
+    --app-shell-sidebar-width: 15rem;
+    --app-content-max-width: 90rem;
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  html,
+  body {
+    height: 100%;
+    margin: 0;
+    font-family:
+      ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+    background: var(--p-content-background);
+    color: var(--p-text-color);
+  }
+}

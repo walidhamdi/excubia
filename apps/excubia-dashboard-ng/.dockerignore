@@ -1,0 +1,14 @@
+# Variante host-build — dist/ est construit sur l'hote puis copie dans l'image
+# nginx, on ne l'exclut donc PAS. node_modules reste ignore : nginx n'a besoin
+# que de la sortie compilee.
+
+node_modules
+.angular
+.env
+.env.*
+!.env.example
+*.log
+.git
+.gitignore
+.vscode
+.idea

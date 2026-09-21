@@ -1,0 +1,73 @@
+# ============================================================================
+# excubia-dashboard-ng — variante DEV
+#
+# Meme fonctionnement que le compose dev du dashboard React : le conteneur
+# est CONSTRUIT (Dockerfile.dev : Node 24 + Angular CLI), installe les
+# dependances au premier demarrage, puis reste INACTIF. C'est vous qui lancez
+# le serveur, a la main :
+#
+#   docker compose -f docker-compose.dev.yml up -d --build
+#   docker exec -it excubia-frontend-ng bash
+#     ng serve
+#
+#   Ouvrir http://localhost:4200   → Ctrl+C dans le shell pour arreter.
+#   docker compose -f docker-compose.dev.yml down            # arreter, liberer le port
+#
+# Comptez ~1 a 3 min au TOUT premier `up` (npm ci, visible dans les logs) ;
+# ensuite `ng serve` demarre en quelques secondes.
+#
+# Node 24 et non 20 : Angular 21 exige >= 20.19 / 22.12 / 24.
+#
+# En developpement le bundle utilise environment.ts, qui cible l'API en ABSOLU
+# sur http://localhost:3001. C'est le NAVIGATEUR qui appelle l'API, pas le
+# conteneur : le backend doit donc tourner sur l'hote, aucun cablage
+# inter-conteneurs n'est necessaire. (Le reverse proxy nginx ne concerne que
+# la variante de production.)
+# ============================================================================
+
+services:
+  frontend-ng:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+      # Meme contournement que le backend et le dashboard React : le bridge
+      # docker est peu fiable pour les installations npm sur cette machine.
+      network: host
+    image: excubia-frontend-ng-dev:latest
+    container_name: excubia-frontend-ng
+
+    # Le conteneur reste up ; `ng serve` ne demarre PAS tout seul — vous le
+    # lancez depuis `docker exec -it excubia-frontend-ng bash`.
+    #
+    # Dans ce shell, `ng serve` est cable sur --host 0.0.0.0 --port 4200 (voir
+    # Dockerfile.dev) : sans cela le serveur n'ecouterait que la loopback DU
+    # CONTENEUR et la redirection de port ne verrait rien.
+    command: sleep infinity
+
+    # Le conteneur remonte tout seul apres un redemarrage de Docker, au lieu
+    # de disparaitre silencieusement. `ng serve`, lui, reste a relancer a la
+    # main — c'est le principe de cette variante.
+    restart: unless-stopped
+
+    volumes:
+      - ./:/app                                   # source hote vivante (rechargement a chaud)
+      - frontend_ng_node_modules:/app/node_modules
+
+    ports:
+      - "${FRONTEND_NG_DEV_PORT:-4200}:4200"
+
+    # Pas de healthcheck : rien n'ecoute tant que vous n'avez pas lance
+    # `ng serve`, le conteneur serait donc marque unhealthy en permanence.
+
+    networks:
+      - excubia-network
+
+volumes:
+  # Volume NOMME : les dependances compilees dans le conteneur n'ecrasent pas
+  # ./node_modules de l'hote, et survivent aux redemarrages.
+  frontend_ng_node_modules:
+
+networks:
+  excubia-network:
+    external: true
+    name: excubia-network
