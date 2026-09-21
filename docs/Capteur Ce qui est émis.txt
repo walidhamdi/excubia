@@ -1,0 +1,11 @@
+
+Capteur	Ce qui est émis	Normal	Intermédiaire	Déclenche	À mettre
+current	rms en ampères	2–4 A → RUNNING	5–9 A → PEAK (rien)	≥ 9 A → OVERCURRENT · machine ERROR · ordre CRITICAL	14
+vibration	anomaly_score [0–1]	0.1–0.3 → NORMAL	0.5–0.8 → WARNING (événement seul)	> 0.8 → ANOMALY · ordre HIGH	0.95
+tower	feu tricolore	0–25 → vert · machine RUNNING	34–66 → orange · machine IDLE	> 66 → rouge · machine ERROR · ordre	90
+vision	code erreur OCR	silencieux	—	toute publication → ERROR · ordre CRITICAL	101
+temperature / pressure	valeur brute	n'importe quoi	—	jamais	—
+---------------
+
+
+Detect automatically the jetson by ip by finding specific file or code that can identtfy ip located by jetson or something like that 

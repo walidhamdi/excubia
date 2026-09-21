@@ -28,7 +28,7 @@ Repository-separation readiness is **medium**: build isolation makes it mechanic
 | Path | Type | Owner | Responsibility | Internal? |
 | --- | --- | --- | --- | --- |
 | `apps/` | App container | platform | Holds the 4 deployable applications | yes |
-| `infra/` | Infrastructure | platform | Docker Compose stack: Postgres/TimescaleDB, Redis, Mosquitto, MinIO, Grafana | yes |
+| (per-app) | Infrastructure | platform | Each app owns its own `Dockerfile` + `docker-compose.yml`. Backend's compose bundles its infra (postgres, mosquitto, minio); frontend and edge composes contain only themselves. There is no top-level `deploy/` or `infra/` folder anymore. | yes |
 | `scripts/` | Dev tooling | platform | Local startup + SSH tunnel scripts | yes |
 | `docs/` | Documentation | platform | Engineering rules, audit, this map, two stale 2026-05-12 docs | yes |
 | `.github/workflows/` | CI | platform | Single workflow (`ci.yml`) per-app install/lint/typecheck/build | yes |
@@ -99,14 +99,20 @@ Repository-separation readiness is **medium**: build isolation makes it mechanic
 | `dashboard/display.html` | **Referenced, missing** | `app.py` serves a route that reads `display.html`; file does not exist. Dead route. |
 | `sensors/` | _(missing)_ | README mentions it; folder does not exist |
 
-### 2.6 `infra/` — Docker Compose
+### 2.6 `deploy/` — unified Docker Compose (was `infra/`)
+
+Since 2026-07-20 the compose stack lives in `deploy/` at the repo root — a single file that boots infra + all 3 services (backend, frontend, edge). The previous per-repo split (`apps/excubia-*/docker-compose.yml`) and the older monolithic `infra/docker-compose.yml` have been consolidated here.
 
 | Path | Type | Notes |
 | --- | --- | --- |
-| `docker-compose.yml` | Compose | 5 services: db (TimescaleDB), redis, mqtt (Mosquitto), minio, grafana |
-| `docker-compose.yml.save` | **Stale backup** | Differs from current; should be removed |
-| `mosquitto.conf` | Config | 4 lines: anonymous broker on 1883 + WS on 9001 |
-| `.env.example` | Documentation | Phase 0 |
+| `deploy/docker-compose.yml` | Compose | 6 services: `postgres` (TimescaleDB), `mosquitto`, `minio` (9000 S3 + 9001 console), `backend`, `frontend` (nginx :8088), `edge` |
+| `deploy/mosquitto.conf` | Config | Anonymous broker on 1883 + WS on 9001. Moved from the old `infra/` folder |
+| `deploy/.env.example` | Documentation | Compose env template. `JWT_SECRET`, ports, credentials |
+
+**Explicitly not in this compose** (per audit finding BV-9):
+- `redis` — declared in backend `package.json` (`bullmq`) but zero code imports it. Would be dead infra.
+- `grafana` — deployed previously but never wired to a data source. Removed.
+- `mobile` — Expo/React Native runs on a phone, not in Docker.
 
 ### 2.7 `scripts/`
 
@@ -369,7 +375,7 @@ excubia/
 │   ├── excubia-mobile/      (Expo/RN — 1316-line App.tsx)
 │   └── excubia-edge/
 │       └── dashboard/        (FastAPI app + HTML config UI + camera_stream)
-├── infra/                    (Docker Compose: 5 services, 2 dead)
+├── deploy/                   (Docker Compose: 6 services — postgres, mosquitto, minio, backend, frontend, edge)
 ├── scripts/                  (2 bash scripts)
 ├── docs/                     (5 markdown files, 2 stale)
 ├── .github/workflows/        (1 CI workflow, 4 jobs)
@@ -400,7 +406,7 @@ excubia/
 │   └── shared-types-python/           [mirrored — manual, CI-checked against TS]
 │       └── mqtt_topics.py
 │
-├── infra/                             [unchanged]
+├── deploy/                            [unified — replaces the old `infra/`]
 ├── scripts/                           [unchanged]
 ├── docs/
 │   ├── engineering-rules.md
@@ -478,7 +484,7 @@ excubia/
 | Mosquitto + Postgres + MinIO + (dead) Redis/Grafana are co-deployed with no per-service Dockerfile or k8s manifests | `docker-compose.yml` | Phase 8 |
 | Dev SSH tunnel script assumes one Jetson | `scripts/start-tunnel.sh` (env-driven now but default is one host) | Phase 7 |
 
-`infra/` is the easiest piece to extract — it has no source-code dependencies. A dedicated `excubia-infra` repo could host this on day one without code changes. **The reason not to extract yet:** small team, no benefit until there's a deployment pipeline that consumes it.
+`deploy/` (formerly `infra/`) is the easiest piece to extract — it has no source-code dependencies. A dedicated `excubia-infra` repo could host this on day one without code changes. **The reason not to extract yet:** small team, no benefit until there's a deployment pipeline that consumes it.
 
 ---
 

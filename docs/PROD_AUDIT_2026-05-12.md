@@ -25,7 +25,7 @@
 
 - **L'architecture MQTT ne scale PAS à 3 Jetsons**
   - Impact prod : le pilote 3 machines suppose 3 Jetsons. Le tunnel `ssh -L 1885:localhost:1883 hamdi@192.168.10.13` hardcode UNE IP. Le backend connecte à UN broker (`mqtt://localhost:1885`). Le broker docker-compose côté serveur (`mqtt: eclipse-mosquitto:2`) existe mais n'est JAMAIS utilisé : les Jetsons publient sur leur propre broker localhost. Soit chaque Jetson publie au broker du serveur (et tu actives ce qui dort dans docker-compose), soit tu fais N tunnels — mais dans tous les cas, le code actuel n'est pas branché.
-  - Preuve : [scripts/start-excubia.sh:13](scripts/start-excubia.sh#L13), [mqtt-gateway.service.ts:18](apps/excubia-server/src/mqtt-gateway/mqtt-gateway.service.ts#L18), [infra/docker-compose.yml:22-31](infra/docker-compose.yml#L22), [app.py:589,931](apps/excubia-edge/dashboard/app.py#L589) (Jetson publie sur `localhost:1883`).
+  - Preuve : [scripts/start-excubia.sh:13](scripts/start-excubia.sh#L13), [mqtt-gateway.service.ts:18](apps/excubia-server/src/mqtt-gateway/mqtt-gateway.service.ts#L18), [deploy/docker-compose.yml:22-31](deploy/docker-compose.yml#L22), [app.py:589,931](apps/excubia-edge/dashboard/app.py#L589) (Jetson publie sur `localhost:1883`).
   - Effort : **M** (réorienter les Jetsons vers le broker serveur via env `MQTT_URL`, retirer le tunnel, mettre des creds MQTT — 2-3 jours).
 
 - **MQTT QoS 0 par défaut + clean_session : perte silencieuse de capteurs à chaque redéploiement backend**
@@ -45,7 +45,7 @@
 
 - **Zéro observabilité : 31 `console.log` vs 0 logger structuré**
   - Impact prod : quand l'escalade ne part pas à 3h du matin, tu as un terminal qui défile sur le serveur, pas grep-able, pas timestamp-é proprement, pas exporté ailleurs. Tu te connectes en SSH, tu lances `journalctl -u excubia-server -f` et tu pries pour reproduire. Pas de healthcheck endpoint exploitable (`/analytics/health` est gated par un mot de passe admin client-side), pas de métriques exposées, pas d'alerting. Grafana est dans docker-compose mais aucune datasource provisionnée, aucune dashboard.
-  - Preuve : grep `console.log|console.error|console.warn|Logger` → 31 occurrences (toutes `console.*` sauf 2 dans WakeService), [analytics.controller.ts:8](apps/excubia-server/src/analytics/analytics.controller.ts#L8) (health endpoint), [infra/docker-compose.yml:45-52](infra/docker-compose.yml#L45) (Grafana sans config).
+  - Preuve : grep `console.log|console.error|console.warn|Logger` → 31 occurrences (toutes `console.*` sauf 2 dans WakeService), [analytics.controller.ts:8](apps/excubia-server/src/analytics/analytics.controller.ts#L8) (health endpoint), [deploy/docker-compose.yml:45-52](deploy/docker-compose.yml#L45) (Grafana sans config).
   - Effort : **M** (NestJS Logger global avec pino + endpoint `/healthz` simple + `prom-client` métriques basiques + 1 dashboard Grafana — 2-3 jours).
 
 - **`assignedAt` n'est jamais persisté → tous les KPIs MTTR sont mathématiquement faux**

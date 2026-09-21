@@ -28,7 +28,7 @@ Use it before any refactor that touches business logic: open this file, find the
 | D2 | Users (Technicians) | server | Medium | Low | Phase 2 (rename) |
 | D3 | Machines (Assets) | server | **High** | **High** | Phase 4 (split) |
 | D4 | Sensor Diagnostics (Events) | server + edge | Medium | Medium | Phase 3 (contract) |
-| D5 | Repair Orders (currently "Tickets") | server | **High** | **High** | Phase 2 (rename) + Phase 4 (extract from MQTT) |
+| D5 | Repair Orders | server | **High** | **High** | Phase 4 (extract from MQTT) — rename **done** |
 | D6 | Escalation | server | **High** | **High** | Phase 4 (split) |
 | D7 | Reinforcement Requests | server (inside escalation module) | Medium | Low | Phase 4 (extract) |
 | D8 | Downtime Tracking | server (inside escalation module) | Medium | Medium | Phase 4 (extract) |
@@ -42,6 +42,7 @@ Use it before any refactor that touches business logic: open this file, find the
 | D16 | Edge Provisioning | edge (config.html + FastAPI) + server (machines/register) | Medium | Low | Phase 6 |
 | D17 | MQTT Gateway (boundary adapter) | server (mqtt-gateway) | **High** | **High** | Phase 4 (thin out) + Phase 7 |
 | D18 | Platform Settings & System Health | server (Setting + analytics health) + edge (JetsonHeartbeat producer) | Low | Low | Phase 8 |
+| D19 | Labeling / Validation Requests | server (`validation/`) + repair-orders (v2 write side) + mobile | Medium | **High** | new since 2026-08 |
 
 > Domains D6–D10 share a NestJS module (`escalation/`) plus parts of `machines/`. They are listed separately because they have **distinct data models and distinct ownership in the schema**. Splitting them is Phase 4.
 
@@ -117,41 +118,42 @@ Use it before any refactor that touches business logic: open this file, find the
 - **Known issues:** MQTT topic strings duplicated server + edge; payload shapes untyped; no contract between publisher and consumer (audit BV-3, BV-5).
 - **Future repo ownership:** server (storage + WS broadcast) and edge (publisher) co-own the *protocol*. The protocol moves to `packages/shared-types/{mqtt-topics.ts, sensor-payloads.ts}` + Python mirror in Phase 3.
 
-### D5 — Repair Orders (currently named `Ticket` — rule §1.3 violation)
+### D5 — Repair Orders
 
-- **Purpose:** Model a single repair task: who is responsible, what was wrong, what was fixed, what was learned. The center of the operational workflow.
+- **Purpose:** Model a single repair task: who accepted it, who actually fixed it, what was wrong, what was done, what was learned. The center of the operational workflow.
 - **Ownership:** server.
 - **Files involved:**
-  - server: `src/tickets/` (5 files), schema `Ticket { id, machineId, eventId, assignedToId, status, priority, errorCode, description, report, photoUrl, audioUrl, resolutionAction, feedbackType, feedbackSubcategory, feedbackComment, sensorSnapshot:Json, createdAt, resolvedAt, verifiedAt }`
-  - schema enums: `TicketStatus` (7 states), `TicketPriority` (4 levels), `FeedbackType` (6 variants)
-  - dashboard: `App.tsx:35` (`type Ticket`) + 9 inline ticket UIs
-  - mobile: `App.tsx:23` (`type Ticket`) + 4 screens (list, detail, report, reinforcement)
+  - server: `src/repair-orders/` (9 files). The `src/tickets/` module **no longer exists** — the rename (audit C3) is done. `legacy-tickets.controller.ts` keeps `/tickets` answering for older mobile builds.
+  - schema `RepairOrder { id, machineId, eventId, status, priority, description, errorCode, userId, report, reportImages[], reportAudio, actionTaken, rootCause, partsUsed[], acceptedByUserId, acceptedAt, resolvedByUserId, resolvedAt, verifiedAt, closedAt, reopenedAt, reopenReason, verificationStatus, verificationDetails:Json, observationEndAt, inconsistencyDetected, inconsistencyDetails, sensorSnapshot:Json, feedbackType, feedbackSubcategory, feedbackComment, feedbackBy, feedbackAt, createdAt, updatedAt }`
+  - schema enums: `RepairOrderStatus`, `RepairOrderPriority`, `FeedbackType`
+- **Three distinct people, three columns —** this is the part most easily got wrong:
+  - `userId` / `assignedTo` — the *assignee*, set by a third party via the legacy `PUT /assign`. No live client calls it.
+  - `acceptedByUserId` / `acceptedAt` — who **declared themselves responsible**, from mobile. This is the gesture that stops escalation. Claimed atomically (`updateMany … acceptedByUserId: null`); a second claimant gets a **409 naming the first**.
+  - `resolvedByUserId` / `resolvedAt` — who **actually repaired**. Distinct from `acceptedBy`: shift handover, reinforcement, takeover. This is the person who labels, because this is the person who saw the machine. Taken **from the JWT**, never from the request body.
 - **Dependencies:**
-  - Writes to: D11 Knowledge Base (auto-creates KB entry on resolve at `tickets.service.ts:83-114` — cross-domain side effect)
-  - Triggers: D6 Escalation (`escalation.triggerEscalation()` called from MQTT gateway after ticket create)
-  - Joined by: D7 Reinforcement, D14 Analytics, D17 MQTT (auto-creation)
-  - Reads: D2 Users (`assignedTo`), D3 Machines, D4 Events, D15 Media (photoUrl, audioUrl)
-- **Coupling level:** **High** — referenced by 7+ domains.
-- **Complexity level:** **High** — full lifecycle, 7 states, feedback classification, two storage media, sensor snapshot embedded.
-- **Known issues:** C3 (vocabulary violation: must rename to `RepairOrder`). C5 (auto-creation lives inside MQTT gateway, not in this service). Cross-domain side effect into D11.
-- **Future repo ownership:** `excubia-server` (primary). The DTO + type definitions go to `packages/shared-types/domain.ts` so frontends share. Rename to `repair-orders/` module is Phase 2.
+  - Writes to: D11 Knowledge Base (`knowledge-base-recorder.ts`), **D19 Labeling** (`labelValidationWindow()` carries the resolution verdict onto the sensor window).
+  - Triggers: D6 Escalation.
+  - Blocked by: D6 — **an order is refused outright when no escalation rule covers the machine**.
+  - Reads: D2 Users, D3 Machines, D4 Events, D15 Media.
+- **Coupling level:** **High**.
+- **Complexity level:** **High** — full lifecycle, atomic claim, controlled vocabularies, label propagation.
+- **Known issues:** C5 (auto-creation still lives inside the MQTT gateway). `partsUsed` exists and is never written. Two historical rows carry the French value `Applicateur` in `feedbackSubcategory`, predating the closed vocabularies.
+- **Future repo ownership:** `excubia-server`.
 
 ### D6 — Escalation
 
 - **Purpose:** Bump unattended repair orders to higher-level responders on a configurable cadence. Decide *who* gets notified *when*.
 - **Ownership:** server.
-- **Files involved:**
-  - `src/escalation/` — `escalation.controller.ts`, `escalation.service.ts` (465 LOC, **9 sub-domains blended**)
-  - schema: `EscalationRule`, `EscalationLevel`, `EscalationLevelUser`, `EscalationNotification`
-- **Sub-concerns currently mixed in this module:** rule CRUD, level management, rule-matching, escalation triggering, downtime alerts (D8), reinforcement requests (D7), post-resolution verification, planned stops (D9), cron-based pending-ticket checks.
-- **Dependencies:**
-  - Reads: D2 Users (level users), D3 Machines (zone matching), D5 Repair Orders.
-  - Writes: `EscalationNotification` (audit log of who got notified).
-  - Triggered by: D17 MQTT gateway (on auto-ticket create), `escalation.service.ts:417-465` cron (every 30s).
-- **Coupling level:** **High** — owns D7/D8/D9 today and is called by D17.
-- **Complexity level:** **High** — audit C4.
-- **Known issues:** C4 (giant service). Cron `*/30s` scattered (no central scheduler). Notification side effect is `console.log` placeholder (`TODO: Envoyer la vraie notification (push, sms, email)`).
-- **Future repo ownership:** `excubia-server`. After Phase 4 split, the rule-matching / triggering core stays in `escalation/`; D7/D8/D9 move out.
+- **Files involved:** `src/escalation/` — now **split into eight services**, not one: `escalation.service.ts` (554 LOC, rule CRUD + matching + triggering), `escalation-delivery.service.ts`, `escalation-cron.service.ts`, `escalation-coverage.service.ts`, `downtime-alerts.service.ts` (D8), `reinforcement.service.ts` (D7), `planned-stops.service.ts` (D9), plus the controller.
+  - schema: `EscalationRule` (now carrying **`machineId`**), `EscalationLevel`, `EscalationLevelUser`, `EscalationNotification`
+- **Rule matching — eight tiers,** most specific first: `machineId` → zone+brand+type → zone+brand → zone+type → zone → brand → priority → `isDefault`. Tiers 1–7 all filter on `machineId: null`, otherwise a machine rule could be re-selected by a weaker criterion. Always bounded by `companyId`, written explicitly because the MQTT gateway calls this outside request context.
+- **Delivery is real.** The `console.log` placeholder is gone; `escalation-delivery.service.ts` sends, deduplicating recipients per user before dispatch. Push itself stays inert until device registration lands (`PushService.tokensFor()` returns `[]`).
+- **Coverage is queryable:** `GET /escalation/coverage` reports `ok` / `fallback` / `missing` per machine. It exists because **a machine with no policy no longer produces a repair order at all**.
+- **Dependencies:** Reads D2 Users, D3 Machines, D5 Repair Orders. Writes `EscalationNotification`. Triggered by D17 and by cron.
+- **Coupling level:** **High** — still owns D7/D8/D9 in the same folder, but they are now separate files.
+- **Complexity level:** Medium-High — audit C4 is **partly addressed**: the giant service is decomposed, though the module boundary has not moved.
+- **Known issues:** `EscalationLevelUser.userId` now has a real FK (`onDelete: Restrict`) — the phantom-recipient issue is **fixed**. Cron scheduling is still local to the module.
+- **Future repo ownership:** `excubia-server`.
 
 ### D7 — Reinforcement Requests
 
@@ -274,7 +276,7 @@ Use it before any refactor that touches business logic: open this file, find the
 - **Files involved:**
   - `src/upload/{upload.controller.ts, upload.module.ts, upload.service.ts}` (~52 LOC service)
   - `apps/excubia-server/src/config/configuration.ts` — `minio.*`
-  - infra: `infra/docker-compose.yml` — `minio` service
+  - infra: `deploy/docker-compose.yml` — `minio` service
 - **Data flow:** mobile/dashboard upload base64 → server proxies to MinIO → returns `${publicUrl}/${bucket}/${path}`.
 - **Dependencies:** D5 Repair Orders (`Ticket.photoUrl`, `Ticket.audioUrl`).
 - **Coupling level:** **Low** — clean infrastructure adapter.
@@ -321,6 +323,29 @@ Use it before any refactor that touches business logic: open this file, find the
 - **Complexity level:** **Low**.
 - **Known issues:** No code currently reads or writes `Setting` rows (a future-use table). Health-endpoint logic lives in analytics.service rather than a dedicated module.
 - **Future repo ownership:** `excubia-server` (storage + API), `excubia-edge` (heartbeat publisher). Heartbeat payload shape in `packages/shared-types/sensor-payloads.ts` Phase 3.
+
+---
+
+### D19 — Labeling / Validation Requests
+
+- **Purpose:** Turn a fault episode into a **human-verified training label**, bound to the exact sensor window it qualifies. This is the only non-circular label source in the system.
+- **Ownership:** server (`src/validation/`), with the v2 write path in `src/repair-orders/`.
+- **Files involved:**
+  - `src/validation/` — `validation-requests.service.ts` (creation + v1 queue answer), controller, `push.service.ts`
+  - `src/repair-orders/repair-orders.service.ts` — `labelValidationWindow()`, the **v2 canonical path**
+  - `src/common/vocabularies.ts` — the closed vocabularies, single source of truth for Joi *and* the mapper
+  - schema: `ValidationRequest`, `ValidationTarget`; enums `ValidationKind`, `ValidationStatus`, `ValidationLabel`, `FaultType`
+  - mobile: `ReportFormScreen.tsx`, `constants/labeling.constants.ts` (a mirror — server rules)
+- **Two write paths, and they do not produce equal quality:**
+  - **v1 (queue)** — one tap, no fault nature, no action. Now restricted to requests with no repair order.
+  - **v2 (intervention)** — explicit decision, closed vocabularies, confirmation screen, detection context shown with thresholds. Canonical for anything ticket-backed.
+  - `labelSource` and `labelProtocolVersion` keep the two populations distinguishable; without them a training run would silently mix them.
+- **Enforced in the database, not only in the service:** trigger `validationRequest_freezeSnapshot_trg` (creation snapshot is immutable, `windowEnd` writable once) and the partial unique index `ValidationRequest_open_episode_key` (one open episode per machine × metric).
+- **Dependencies:** Reads D3 Machines, D4 Events, D2 Users (`MachineTechnician` for routing). Written by D5 on resolve. Emits over D12.
+- **Coupling level:** Medium.
+- **Complexity level:** **High** — two protocols, immutability constraints, conflict recording.
+- **Known issues:** vocabularies duplicated server ↔ mobile (no shared package in this repo); `STOP_REASON` has a model and a screen but **no trigger emits it**; no web screen for the company-wide view.
+- **Future repo ownership:** `excubia-server`.
 
 ---
 
@@ -399,7 +424,7 @@ To keep this map honest, here is what was intentionally excluded:
 | `config/`, `common/`, `app-logger.ts` | Infrastructure / cross-cutting platform code. Not a business concern. |
 | Prisma migrations | Schema evolution; supports every domain but owns none. |
 | Tests scaffold (`test/app.e2e-spec.ts`) | Default Nest placeholder. |
-| `infra/docker-compose.yml`, `mosquitto.conf` | Deployment infra. Domain-neutral. |
+| `deploy/docker-compose.yml`, `mosquitto.conf` | Deployment infra. Domain-neutral. |
 | `scripts/start-*.sh` | Developer ergonomics. |
 | `docs/` | Documentation. |
 | `.github/workflows/ci.yml` | Build verification. |

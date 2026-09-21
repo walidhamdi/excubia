@@ -357,7 +357,7 @@ Verdict band remains **C — Not ready** because BE-3 is half-closed (BE half do
 
 ### Phase 5 — Frontend & Mobile De-Monolith
 
-> **Both portions executed 2026-05-20 (ahead of Phase 3) as out-of-order Structural Cleanups.** Dashboard recap is in §3.5a below; mobile in §3.5b. The canonical Phase 5 work (React Router, React Query, secure-storage migration, D13 decision, shared-types adoption) remains pending and will land on the now-structured foundation.
+> **Both portions executed 2026-05-20 (ahead of Phase 3) as out-of-order Structural Cleanups.** Dashboard recap is in §3.5a below; mobile in §3.5b. **Update 2026-07-20:** dashboard React Router integration landed — routes cover all 13 sidebar pages plus `/machines/:machineId`; `useState('dashboard')` routing removed. Other canonical Phase 5 work (React Query, secure-storage migration, D13 decision, shared-types adoption) remains pending.
 
 **Objective.** Break up `apps/excubia-dashboard/src/App.tsx` (5053 LOC) and `apps/excubia-mobile/App.tsx` (1316 LOC) into the folder structure mandated by rule §5.2. Make the two client apps ready for extraction as `excubia-frontend-web` and `excubia-mobile-app`.
 
