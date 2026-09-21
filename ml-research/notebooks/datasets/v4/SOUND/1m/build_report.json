@@ -1,0 +1,84 @@
+{
+  "sensor": "SOUND",
+  "unit": "dBA",
+  "provenance": "INVENTED",
+  "provenance_justification": "Enum value only. 55 dBA idle background against 78 dBA running is an ordinary shop-floor contrast. Shares the 23 s cycle phase with SPEED because machine noise does track feed rate, but it is not computed from SPEED -- they are independent streams that happen to agree in shape.",
+  "provenance_warning": "SOUND is labelled INVENTED. No measured reference exists in this repository. These values were chosen by the author to be plausible; they describe no real machine and must not be quoted as observations.",
+  "horizon_seconds": 5000600.0,
+  "simulated_days_per_machine": 57.88,
+  "train_machines": [
+    "KO-WH-01",
+    "MA-SK-01"
+  ],
+  "eval_machines": [
+    "MA-SK-02"
+  ],
+  "n_train_windows": 1000105,
+  "n_eval_windows": 500043,
+  "per_machine": {
+    "KO-WH-01": 500053,
+    "MA-SK-01": 500052,
+    "MA-SK-02": 500043
+  },
+  "value_summary": {
+    "min": 51.3,
+    "max": 87.9,
+    "mean_of_window_means": 74.3964
+  },
+  "baseline": {
+    "KO-WH-01|SOUND": {
+      "mean": 74.39732725244,
+      "std": 8.29958571569961
+    },
+    "MA-SK-01|SOUND": {
+      "mean": 74.39630725122568,
+      "std": 8.30002222100137
+    },
+    "MA-SK-02|SOUND": {
+      "mean": 74.3956041018808,
+      "std": 8.301606905707764
+    }
+  },
+  "fidelity": {
+    "applicable": 3,
+    "passed": 3,
+    "not_applicable": 2,
+    "verdict": "3/3 applicable checks passed",
+    "checks": [
+      {
+        "name": "band usage",
+        "status": "N/A",
+        "measured": "N/A",
+        "expected": "not applicable to this sensor"
+      },
+      {
+        "name": "idle separation",
+        "status": "N/A",
+        "measured": "N/A",
+        "expected": "not applicable to this sensor"
+      },
+      {
+        "name": "quantization",
+        "status": "PASS",
+        "measured": "step 0.1, 350 codes across the range",
+        "expected": "step >= 0.05, >= 100 codes"
+      },
+      {
+        "name": "cycle_periodicity",
+        "status": "PASS",
+        "measured": "cycle period 22.0 s (ACF lag 11, r=0.531; harmonic lag 23, r=0.540; median cadence 2.000 s, mean cadence 2.017 s)",
+        "expected": "a primary peak within lags 2..60 whose rise meets the prominence floor that scales with lag so a sinusoid remains reachable through lag 60 (unscaled floor 0.05 through lag 18) with r > 0.15, plus a peak within 1.8x..2.2x that lag with r >= 0.08 (ACF usable through lag 132, computed one past that for the neighbour); searching periods 4.0\u2013120.0 s at median cadence 2.000 s"
+      },
+      {
+        "name": "multi_hour_structure",
+        "status": "PASS",
+        "measured": "hourly-level std / within-hour std 1.3615 over 36 covered hours",
+        "expected": ">= 0.5 over >= 4 hours holding >= 100 observations each"
+      }
+    ]
+  },
+  "generator": "excubia_ml.simulator.sensors.generate_sensor_arrays",
+  "rng_note": "Independent RNG stream default_rng([machine_seed, STREAM_ID]). generate.py's CURRENT stream is untouched, which is what keeps v3's threshold 0.7017017824875763 reproducible.",
+  "build_seconds": 6.5,
+  "out_dir": "/home/skander/Desktop/excubia/ml-research/notebooks/datasets/v4/SOUND/1m"
+}

@@ -1,0 +1,84 @@
+{
+  "sensor": "TOWER",
+  "unit": null,
+  "provenance": "SPEC",
+  "provenance_justification": "sensor-thresholds.ts cuts 0-100 at <=33 green / 34-66 orange / >66 red, and the simulator's nominal green band is 0-25. On the wire the tower is three booleans; the 0-100 scalar is the simulator-side representation (device-contract.ts:87-95) and is what gets windowed. Normal-only data, so it sits green with occasional orange excursions and never goes red.",
+  "provenance_warning": "TOWER is labelled SPEC. No measured reference exists in this repository. These values were chosen by the author to be plausible; they describe no real machine and must not be quoted as observations.",
+  "horizon_seconds": 5000600.0,
+  "simulated_days_per_machine": 57.88,
+  "train_machines": [
+    "KO-WH-01",
+    "MA-SK-01"
+  ],
+  "eval_machines": [
+    "MA-SK-02"
+  ],
+  "n_train_windows": 1000105,
+  "n_eval_windows": 500054,
+  "per_machine": {
+    "KO-WH-01": 500052,
+    "MA-SK-01": 500053,
+    "MA-SK-02": 500054
+  },
+  "value_summary": {
+    "min": 0.0,
+    "max": 60.0,
+    "mean_of_window_means": 21.4316
+  },
+  "baseline": {
+    "KO-WH-01|TOWER": {
+      "mean": 21.42186150775702,
+      "std": 5.4445327620049735
+    },
+    "MA-SK-01|TOWER": {
+      "mean": 21.439783837317194,
+      "std": 5.471109530613098
+    },
+    "MA-SK-02|TOWER": {
+      "mean": 21.43311103030965,
+      "std": 5.435574882982954
+    }
+  },
+  "fidelity": {
+    "applicable": 2,
+    "passed": 2,
+    "not_applicable": 3,
+    "verdict": "2/2 applicable checks passed",
+    "checks": [
+      {
+        "name": "band usage",
+        "status": "PASS",
+        "measured": "5.44% of readings in [34.0, 66.0)",
+        "expected": "share > 0 in the documented 34.0-66.0 band"
+      },
+      {
+        "name": "idle separation",
+        "status": "N/A",
+        "measured": "N/A",
+        "expected": "not applicable to this sensor"
+      },
+      {
+        "name": "quantization",
+        "status": "PASS",
+        "measured": "step 1, 50 codes across the range",
+        "expected": "step >= 0.5, >= 25 codes"
+      },
+      {
+        "name": "cycle periodicity",
+        "status": "N/A",
+        "measured": "N/A",
+        "expected": "not applicable to this sensor"
+      },
+      {
+        "name": "multi-hour structure",
+        "status": "N/A",
+        "measured": "N/A",
+        "expected": "not applicable to this sensor"
+      }
+    ]
+  },
+  "generator": "excubia_ml.simulator.sensors.generate_sensor_arrays",
+  "rng_note": "Independent RNG stream default_rng([machine_seed, STREAM_ID]). generate.py's CURRENT stream is untouched, which is what keeps v3's threshold 0.7017017824875763 reproducible.",
+  "build_seconds": 9.0,
+  "out_dir": "/home/skander/Desktop/excubia/ml-research/notebooks/datasets/v4/TOWER/1m"
+}

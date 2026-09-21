@@ -203,13 +203,20 @@ def test_undecodable_machine_line_is_skipped_and_counted(tmp_path: Path):
 
 
 def test_unknown_sensor_type_raises_with_type_name(tmp_path: Path):
+    """The fixture is a sensor with no magnitude key, not merely an unhandled one.
+
+    This used to use TEMPERATURE, which stopped being unknown the moment the
+    simulator started seeding it. VISION is the durable choice: it is an
+    event sensor carrying an OCR error code, so it has no magnitude to read
+    and will never acquire a VALUE_KEY entry.
+    """
     path = write_dump(
         tmp_path,
-        'e-1\tm-1\tTEMPERATURE\t{"timestamp": 100.0}'
+        'e-1\tm-1\tVISION\t{"timestamp": 100.0}'
         "\tRUNNING\t2026-08-06 13:26:58.59\n",
     )
 
-    with pytest.raises(ValueError, match="TEMPERATURE"):
+    with pytest.raises(ValueError, match="VISION"):
         readings(path)
 
 
@@ -243,4 +250,22 @@ def test_clean_dump_has_no_skips_and_prints_nothing(dump: Path, capsys):
 
 
 def test_value_key_contract_is_exact():
-    assert extract.VALUE_KEY == {"CURRENT": "value", "VIBRATION": "anomaly_score"}
+    """Pinned so a sensor cannot gain a magnitude key by accident.
+
+    The map grew when the simulator started seeding six more sensor types,
+    all of which use the generic `{value, unit, timestamp}` wire shape from
+    device-contract.ts:113. The two irregular entries are the point of the
+    test: CURRENT reads `value` while VIBRATION reads `anomaly_score`, and
+    TOWER is absent entirely because a tricolour light has no magnitude.
+    """
+    assert extract.VALUE_KEY == {
+        "CURRENT": "value",
+        "VIBRATION": "anomaly_score",
+        "TEMPERATURE": "value",
+        "PRESSURE": "value",
+        "HUMIDITY": "value",
+        "SPEED": "value",
+        "SOUND": "value",
+        "FORCE": "value",
+    }
+    assert "TOWER" not in extract.VALUE_KEY

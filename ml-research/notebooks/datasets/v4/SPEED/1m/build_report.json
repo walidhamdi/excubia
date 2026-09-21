@@ -1,0 +1,84 @@
+{
+  "sensor": "SPEED",
+  "unit": "m/min",
+  "provenance": "INVENTED",
+  "provenance_justification": "Enum value only. 2.5 m/min wire feed is plausible for a harness machine. Idle is a true zero -- the feed is stopped, not slow -- with only a sensor noise floor, clipped at 0 so it can never read negative.",
+  "provenance_warning": "SPEED is labelled INVENTED. No measured reference exists in this repository. These values were chosen by the author to be plausible; they describe no real machine and must not be quoted as observations.",
+  "horizon_seconds": 5000600.0,
+  "simulated_days_per_machine": 57.88,
+  "train_machines": [
+    "KO-WH-01",
+    "MA-SK-01"
+  ],
+  "eval_machines": [
+    "MA-SK-02"
+  ],
+  "n_train_windows": 1000097,
+  "n_eval_windows": 500049,
+  "per_machine": {
+    "KO-WH-01": 500051,
+    "MA-SK-01": 500046,
+    "MA-SK-02": 500049
+  },
+  "value_summary": {
+    "min": 0.0,
+    "max": 3.2,
+    "mean_of_window_means": 2.1096
+  },
+  "baseline": {
+    "KO-WH-01|SPEED": {
+      "mean": 2.1096359938271387,
+      "std": 0.8837228677932453
+    },
+    "MA-SK-01|SPEED": {
+      "mean": 2.10961232248903,
+      "std": 0.8837580746373822
+    },
+    "MA-SK-02|SPEED": {
+      "mean": 2.109600074667208,
+      "std": 0.8836919711926515
+    }
+  },
+  "fidelity": {
+    "applicable": 4,
+    "passed": 4,
+    "not_applicable": 1,
+    "verdict": "4/4 applicable checks passed",
+    "checks": [
+      {
+        "name": "band usage",
+        "status": "N/A",
+        "measured": "N/A",
+        "expected": "not applicable to this sensor"
+      },
+      {
+        "name": "idle separation",
+        "status": "PASS",
+        "measured": "median(idle)/median(running) = 0.000",
+        "expected": "<= 0.1"
+      },
+      {
+        "name": "quantization",
+        "status": "PASS",
+        "measured": "step 0.01, 315 codes across the range",
+        "expected": "step >= 0.005, >= 100 codes"
+      },
+      {
+        "name": "cycle_periodicity",
+        "status": "PASS",
+        "measured": "cycle period 22.0 s (ACF lag 11, r=0.631; harmonic lag 23, r=0.591; median cadence 2.000 s, mean cadence 2.020 s)",
+        "expected": "a primary peak within lags 2..60 whose rise meets the prominence floor that scales with lag so a sinusoid remains reachable through lag 60 (unscaled floor 0.05 through lag 18) with r > 0.15, plus a peak within 1.8x..2.2x that lag with r >= 0.08 (ACF usable through lag 132, computed one past that for the neighbour); searching periods 4.0\u2013120.0 s at median cadence 2.000 s"
+      },
+      {
+        "name": "multi_hour_structure",
+        "status": "PASS",
+        "measured": "hourly-level std / within-hour std 1.5278 over 36 covered hours",
+        "expected": ">= 0.5 over >= 4 hours holding >= 100 observations each"
+      }
+    ]
+  },
+  "generator": "excubia_ml.simulator.sensors.generate_sensor_arrays",
+  "rng_note": "Independent RNG stream default_rng([machine_seed, STREAM_ID]). generate.py's CURRENT stream is untouched, which is what keeps v3's threshold 0.7017017824875763 reproducible.",
+  "build_seconds": 5.9,
+  "out_dir": "/home/skander/Desktop/excubia/ml-research/notebooks/datasets/v4/SPEED/1m"
+}

@@ -17,10 +17,26 @@ import pandas as pd
 
 _COPY = re.compile(r'COPY ([^\s]+) \((.*?)\) FROM stdin')
 
+# Which payload key carries the magnitude, per sensor.
+#
 # CURRENT reports amperes in `value`. VIBRATION reports an embedded model's
 # output in `anomaly_score` — there is no raw magnitude in the payload. TOWER is
 # categorical and carries no magnitude at all.
-VALUE_KEY: dict[str, str] = {"CURRENT": "value", "VIBRATION": "anomaly_score"}
+#
+# The remaining entries match the generic wire shape `{value, unit, timestamp}`
+# that device-contract.ts:113 produces for any sensor the gateway has no
+# dedicated handler for. Without them `readings()` raises on its own seeded
+# data, which would make the database write-only from the ML side.
+VALUE_KEY: dict[str, str] = {
+    "CURRENT": "value",
+    "VIBRATION": "anomaly_score",
+    "TEMPERATURE": "value",
+    "PRESSURE": "value",
+    "HUMIDITY": "value",
+    "SPEED": "value",
+    "SOUND": "value",
+    "FORCE": "value",
+}
 
 READING_COLUMNS = ["machine", "sensor", "ts", "created_at", "state", "value"]
 

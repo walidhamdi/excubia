@@ -1,0 +1,84 @@
+{
+  "sensor": "FORCE",
+  "unit": "N",
+  "provenance": "INVENTED",
+  "provenance_justification": "Enum value only. 2200 N crimp force is plausible for wire-harness terminals. The slow driver is tool wear rising through each 2 h shift and resetting -- a sawtooth, not a sine, because a tool change resets it rather than easing it back.",
+  "provenance_warning": "FORCE is labelled INVENTED. No measured reference exists in this repository. These values were chosen by the author to be plausible; they describe no real machine and must not be quoted as observations.",
+  "horizon_seconds": 5000600.0,
+  "simulated_days_per_machine": 57.88,
+  "train_machines": [
+    "KO-WH-01",
+    "MA-SK-01"
+  ],
+  "eval_machines": [
+    "MA-SK-02"
+  ],
+  "n_train_windows": 1000099,
+  "n_eval_windows": 500051,
+  "per_machine": {
+    "KO-WH-01": 500053,
+    "MA-SK-01": 500046,
+    "MA-SK-02": 500051
+  },
+  "value_summary": {
+    "min": 0.0,
+    "max": 2776.0,
+    "mean_of_window_means": 1965.5484
+  },
+  "baseline": {
+    "KO-WH-01|FORCE": {
+      "mean": 1965.5840538623602,
+      "std": 810.1815129655212
+    },
+    "MA-SK-01|FORCE": {
+      "mean": 1965.5094038282627,
+      "std": 810.2719663376679
+    },
+    "MA-SK-02|FORCE": {
+      "mean": 1965.5532594210922,
+      "std": 810.1827373656014
+    }
+  },
+  "fidelity": {
+    "applicable": 4,
+    "passed": 4,
+    "not_applicable": 1,
+    "verdict": "4/4 applicable checks passed",
+    "checks": [
+      {
+        "name": "band usage",
+        "status": "N/A",
+        "measured": "N/A",
+        "expected": "not applicable to this sensor"
+      },
+      {
+        "name": "idle separation",
+        "status": "PASS",
+        "measured": "median(idle)/median(running) = 0.000",
+        "expected": "<= 0.1"
+      },
+      {
+        "name": "quantization",
+        "status": "PASS",
+        "measured": "step 1, 2748 codes across the range",
+        "expected": "step >= 0.5, >= 100 codes"
+      },
+      {
+        "name": "cycle_periodicity",
+        "status": "PASS",
+        "measured": "cycle period 22.0 s (ACF lag 11, r=0.837; harmonic lag 23, r=0.812; median cadence 2.000 s, mean cadence 2.020 s)",
+        "expected": "a primary peak within lags 2..60 whose rise meets the prominence floor that scales with lag so a sinusoid remains reachable through lag 60 (unscaled floor 0.05 through lag 18) with r > 0.15, plus a peak within 1.8x..2.2x that lag with r >= 0.08 (ACF usable through lag 132, computed one past that for the neighbour); searching periods 4.0\u2013120.0 s at median cadence 2.000 s"
+      },
+      {
+        "name": "multi_hour_structure",
+        "status": "PASS",
+        "measured": "hourly-level std / within-hour std 0.5524 over 36 covered hours",
+        "expected": ">= 0.5 over >= 4 hours holding >= 100 observations each"
+      }
+    ]
+  },
+  "generator": "excubia_ml.simulator.sensors.generate_sensor_arrays",
+  "rng_note": "Independent RNG stream default_rng([machine_seed, STREAM_ID]). generate.py's CURRENT stream is untouched, which is what keeps v3's threshold 0.7017017824875763 reproducible.",
+  "build_seconds": 7.9,
+  "out_dir": "/home/skander/Desktop/excubia/ml-research/notebooks/datasets/v4/FORCE/1m"
+}

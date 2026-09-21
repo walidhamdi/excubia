@@ -1,0 +1,84 @@
+{
+  "sensor": "PRESSURE",
+  "unit": "bar",
+  "provenance": "INVENTED",
+  "provenance_justification": "Nothing in the repo defines a range; SENSOR_BAND_SPEC gives unit bar and never:true. 6 bar is ordinary shop compressed-air supply, dipping on each actuation and recovering, with compressor duty as the slow driver. Plausible for this class of machine, measured on nothing.",
+  "provenance_warning": "PRESSURE is labelled INVENTED. No measured reference exists in this repository. These values were chosen by the author to be plausible; they describe no real machine and must not be quoted as observations.",
+  "horizon_seconds": 5000600.0,
+  "simulated_days_per_machine": 57.88,
+  "train_machines": [
+    "KO-WH-01",
+    "MA-SK-01"
+  ],
+  "eval_machines": [
+    "MA-SK-02"
+  ],
+  "n_train_windows": 1000098,
+  "n_eval_windows": 500052,
+  "per_machine": {
+    "KO-WH-01": 500049,
+    "MA-SK-01": 500049,
+    "MA-SK-02": 500052
+  },
+  "value_summary": {
+    "min": 5.38,
+    "max": 6.61,
+    "mean_of_window_means": 6.0312
+  },
+  "baseline": {
+    "KO-WH-01|PRESSURE": {
+      "mean": 6.031145615275594,
+      "std": 0.2170479797021471
+    },
+    "MA-SK-01|PRESSURE": {
+      "mean": 6.031182828877333,
+      "std": 0.2170729148688626
+    },
+    "MA-SK-02|PRESSURE": {
+      "mean": 6.031191021021841,
+      "std": 0.21703839425430338
+    }
+  },
+  "fidelity": {
+    "applicable": 3,
+    "passed": 3,
+    "not_applicable": 2,
+    "verdict": "3/3 applicable checks passed",
+    "checks": [
+      {
+        "name": "band usage",
+        "status": "N/A",
+        "measured": "N/A",
+        "expected": "not applicable to this sensor"
+      },
+      {
+        "name": "idle separation",
+        "status": "N/A",
+        "measured": "N/A",
+        "expected": "not applicable to this sensor"
+      },
+      {
+        "name": "quantization",
+        "status": "PASS",
+        "measured": "step 0.01, 117 codes across the range",
+        "expected": "step >= 0.005, >= 50 codes"
+      },
+      {
+        "name": "cycle_periodicity",
+        "status": "PASS",
+        "measured": "cycle period 22.0 s (ACF lag 11, r=0.920; harmonic lag 23, r=0.905; median cadence 2.000 s, mean cadence 2.020 s)",
+        "expected": "a primary peak within lags 2..60 whose rise meets the prominence floor that scales with lag so a sinusoid remains reachable through lag 60 (unscaled floor 0.05 through lag 18) with r > 0.15, plus a peak within 1.8x..2.2x that lag with r >= 0.08 (ACF usable through lag 132, computed one past that for the neighbour); searching periods 4.0\u2013120.0 s at median cadence 2.000 s"
+      },
+      {
+        "name": "multi_hour_structure",
+        "status": "PASS",
+        "measured": "hourly-level std / within-hour std 1.2749 over 36 covered hours",
+        "expected": ">= 0.5 over >= 4 hours holding >= 100 observations each"
+      }
+    ]
+  },
+  "generator": "excubia_ml.simulator.sensors.generate_sensor_arrays",
+  "rng_note": "Independent RNG stream default_rng([machine_seed, STREAM_ID]). generate.py's CURRENT stream is untouched, which is what keeps v3's threshold 0.7017017824875763 reproducible.",
+  "build_seconds": 6.5,
+  "out_dir": "/home/skander/Desktop/excubia/ml-research/notebooks/datasets/v4/PRESSURE/1m"
+}

@@ -89,6 +89,16 @@ class Physics:
     #: Peak-to-peak swing of the 2 h shift driver. Every sensor needs a
     #: multi-hour level driver or its hourly means are flat, which is both
     #: unrealistic and an automatic failure of check_multi_hour_structure.
+    #:
+    #: These are sized RELATIVE TO THE DUTY-CYCLE SWING, not as a fixed
+    #: percentage. check_multi_hour_structure compares hourly-level std to
+    #: within-hour std, so a sensor whose running/idle contrast dominates
+    #: its variance needs a proportionally larger shift term to show any
+    #: multi-hour structure at all. CURRENT scores 0.89 against a 0.5 bar;
+    #: a driver under ~10% of the running level scores below 0.3. Shift-to-
+    #: shift variation is real (product mix, operator, tool age), so this is
+    #: realism, not curve-fitting -- but it IS a choice, and it is why these
+    #: numbers are what they are.
     shift_delta: float = 0.0
 
     quantize_decimals: int = 3
@@ -112,11 +122,11 @@ SENSORS: dict[str, Physics] = {
             "cosmetic. Normal-only, so it stays well under the 0.5 WARNING line."
         ),
         running_mean=0.199,
-        running_noise=0.0335,
+        running_noise=0.028,
         idle_mean=0.05,
         idle_noise=0.004,
         cycle_amplitude=0.02,
-        shift_delta=0.015,
+        shift_delta=0.035,
         quantize_decimals=3,
         clip_lo=0.0,
         clip_hi=1.0,
@@ -131,10 +141,12 @@ SENSORS: dict[str, Physics] = {
             "that exist are a 47.3 degC test fixture and sensor-snapshot-builder.ts's "
             "hardcoded reference 55, which that file's own header calls technical "
             "debt. Hot target 55 is anchored to that reference; ambient 22 and the "
-            "20-minute thermal time constant are chosen. NOTE what the thermal "
+            "40-minute thermal time constant are chosen -- 30-60 min is typical for "
+            "motor and gearbox mass, and at 20 min the signal oscillates more "
+            "than a machine of this size plausibly would. NOTE what the thermal "
             "lag actually produces: with only 260 s of idle per 1660 s duty "
             "cycle the machine never returns to ambient, it settles into a "
-            "46-56 degC band. That is the physically correct answer, not a bug "
+            "47-56 degC band. That is the physically correct answer, not a bug "
             "-- idle_mean is the temperature it decays TOWARD, not one it reaches."
         ),
         running_mean=55.0,
@@ -146,7 +158,7 @@ SENSORS: dict[str, Physics] = {
         clip_hi=150.0,
         model="thermal",
         # tau: first-order time constant. ambient_swing: daily site variation.
-        extra={"tau_seconds": 1200.0, "ambient_swing": 3.0},
+        extra={"tau_seconds": 2400.0, "ambient_swing": 6.0},
     ),
     "PRESSURE": Physics(
         name="PRESSURE",
@@ -163,7 +175,7 @@ SENSORS: dict[str, Physics] = {
         idle_mean=6.2,
         idle_noise=0.015,
         cycle_amplitude=0.25,
-        shift_delta=0.15,
+        shift_delta=0.45,
         quantize_decimals=2,
         clip_lo=0.0,
         clip_hi=12.0,
@@ -224,7 +236,7 @@ SENSORS: dict[str, Physics] = {
         idle_mean=55.0,
         idle_noise=0.8,
         cycle_amplitude=2.0,
-        shift_delta=1.5,
+        shift_delta=5.0,
         quantize_decimals=1,
         clip_lo=0.0,
         clip_hi=140.0,
@@ -244,7 +256,7 @@ SENSORS: dict[str, Physics] = {
         idle_mean=0.0,
         idle_noise=8.0,
         cycle_amplitude=150.0,
-        shift_delta=40.0,
+        shift_delta=260.0,
         quantize_decimals=0,
         clip_lo=0.0,
         clip_hi=6000.0,

@@ -1,0 +1,84 @@
+{
+  "sensor": "TEMPERATURE",
+  "unit": "degC",
+  "provenance": "WEAK",
+  "provenance_justification": "No range is defined anywhere in the repo. SENSOR_BAND_SPEC declares unit degC and never:true (temperature never alerts). The only numbers that exist are a 47.3 degC test fixture and sensor-snapshot-builder.ts's hardcoded reference 55, which that file's own header calls technical debt. Hot target 55 is anchored to that reference; ambient 22 and the 40-minute thermal time constant are chosen -- 30-60 min is typical for motor and gearbox mass, and at 20 min the signal oscillates more than a machine of this size plausibly would. NOTE what the thermal lag actually produces: with only 260 s of idle per 1660 s duty cycle the machine never returns to ambient, it settles into a 47-56 degC band. That is the physically correct answer, not a bug -- idle_mean is the temperature it decays TOWARD, not one it reaches.",
+  "provenance_warning": "TEMPERATURE is labelled WEAK. No measured reference exists in this repository. These values were chosen by the author to be plausible; they describe no real machine and must not be quoted as observations.",
+  "horizon_seconds": 5000600.0,
+  "simulated_days_per_machine": 57.88,
+  "train_machines": [
+    "KO-WH-01",
+    "MA-SK-01"
+  ],
+  "eval_machines": [
+    "MA-SK-02"
+  ],
+  "n_train_windows": 1000100,
+  "n_eval_windows": 500049,
+  "per_machine": {
+    "KO-WH-01": 500053,
+    "MA-SK-01": 500047,
+    "MA-SK-02": 500049
+  },
+  "value_summary": {
+    "min": 46.1,
+    "max": 56.0,
+    "mean_of_window_means": 49.8356
+  },
+  "baseline": {
+    "KO-WH-01|TEMPERATURE": {
+      "mean": 49.83556943958899,
+      "std": 1.094095021561003
+    },
+    "MA-SK-01|TEMPERATURE": {
+      "mean": 49.8356633261592,
+      "std": 1.0938117330074166
+    },
+    "MA-SK-02|TEMPERATURE": {
+      "mean": 49.83553862765641,
+      "std": 1.093689074159952
+    }
+  },
+  "fidelity": {
+    "applicable": 2,
+    "passed": 2,
+    "not_applicable": 3,
+    "verdict": "2/2 applicable checks passed",
+    "checks": [
+      {
+        "name": "band usage",
+        "status": "N/A",
+        "measured": "N/A",
+        "expected": "not applicable to this sensor"
+      },
+      {
+        "name": "idle separation",
+        "status": "N/A",
+        "measured": "N/A",
+        "expected": "not applicable to this sensor"
+      },
+      {
+        "name": "quantization",
+        "status": "PASS",
+        "measured": "step 0.1, 95 codes across the range",
+        "expected": "step >= 0.05, >= 50 codes"
+      },
+      {
+        "name": "cycle periodicity",
+        "status": "N/A",
+        "measured": "N/A",
+        "expected": "not applicable to this sensor"
+      },
+      {
+        "name": "multi_hour_structure",
+        "status": "PASS",
+        "measured": "hourly-level std / within-hour std 1.0049 over 36 covered hours",
+        "expected": ">= 0.5 over >= 4 hours holding >= 100 observations each"
+      }
+    ]
+  },
+  "generator": "excubia_ml.simulator.sensors.generate_sensor_arrays",
+  "rng_note": "Independent RNG stream default_rng([machine_seed, STREAM_ID]). generate.py's CURRENT stream is untouched, which is what keeps v3's threshold 0.7017017824875763 reproducible.",
+  "build_seconds": 6.4,
+  "out_dir": "/home/skander/Desktop/excubia/ml-research/notebooks/datasets/v4/TEMPERATURE/1m"
+}

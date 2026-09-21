@@ -1,0 +1,84 @@
+{
+  "sensor": "HUMIDITY",
+  "unit": "%RH",
+  "provenance": "INVENTED",
+  "provenance_justification": "Enum value only -- no unit, band, handler or generator anywhere. 35-55 %RH is an ordinary indoor shop floor. Deliberately NOT coupled to the duty cycle: ambient humidity does not care whether the machine is running, and pretending it does would manufacture a correlation.",
+  "provenance_warning": "HUMIDITY is labelled INVENTED. No measured reference exists in this repository. These values were chosen by the author to be plausible; they describe no real machine and must not be quoted as observations.",
+  "horizon_seconds": 5000600.0,
+  "simulated_days_per_machine": 57.88,
+  "train_machines": [
+    "KO-WH-01",
+    "MA-SK-01"
+  ],
+  "eval_machines": [
+    "MA-SK-02"
+  ],
+  "n_train_windows": 1000106,
+  "n_eval_windows": 500054,
+  "per_machine": {
+    "KO-WH-01": 500053,
+    "MA-SK-01": 500053,
+    "MA-SK-02": 500054
+  },
+  "value_summary": {
+    "min": 32.4,
+    "max": 57.3,
+    "mean_of_window_means": 45.0363
+  },
+  "baseline": {
+    "KO-WH-01|HUMIDITY": {
+      "mean": 45.11125843498893,
+      "std": 3.7979289430563616
+    },
+    "MA-SK-01|HUMIDITY": {
+      "mean": 45.013829932151225,
+      "std": 3.8516406407303796
+    },
+    "MA-SK-02|HUMIDITY": {
+      "mean": 44.983796026497544,
+      "std": 3.9042198646138773
+    }
+  },
+  "fidelity": {
+    "applicable": 2,
+    "passed": 2,
+    "not_applicable": 3,
+    "verdict": "2/2 applicable checks passed",
+    "checks": [
+      {
+        "name": "band usage",
+        "status": "N/A",
+        "measured": "N/A",
+        "expected": "not applicable to this sensor"
+      },
+      {
+        "name": "idle separation",
+        "status": "N/A",
+        "measured": "N/A",
+        "expected": "not applicable to this sensor"
+      },
+      {
+        "name": "quantization",
+        "status": "PASS",
+        "measured": "step 0.1, 196 codes across the range",
+        "expected": "step >= 0.05, >= 50 codes"
+      },
+      {
+        "name": "cycle periodicity",
+        "status": "N/A",
+        "measured": "N/A",
+        "expected": "not applicable to this sensor"
+      },
+      {
+        "name": "multi_hour_structure",
+        "status": "PASS",
+        "measured": "hourly-level std / within-hour std 4.3736 over 36 covered hours",
+        "expected": ">= 0.5 over >= 4 hours holding >= 100 observations each"
+      }
+    ]
+  },
+  "generator": "excubia_ml.simulator.sensors.generate_sensor_arrays",
+  "rng_note": "Independent RNG stream default_rng([machine_seed, STREAM_ID]). generate.py's CURRENT stream is untouched, which is what keeps v3's threshold 0.7017017824875763 reproducible.",
+  "build_seconds": 7.2,
+  "out_dir": "/home/skander/Desktop/excubia/ml-research/notebooks/datasets/v4/HUMIDITY/1m"
+}
