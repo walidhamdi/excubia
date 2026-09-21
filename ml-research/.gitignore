@@ -18,16 +18,26 @@ __pycache__/
 .venv/
 venv/
 
-# Datasets v3 : memes raisons que v2 ci-dessus, mais 80 Mo au lieu de 2.
-#   PYTHONPATH=src python demo_pipeline/build_dataset_v3.py
+# TOUT parquet de jeu de donnees, quelle que soit la version.
+#
+# La regle a d'abord ete ecrite pour v2, puis pour v3. v4 est arrivee et
+# 389 Mo sont entres dans le depot avant qu'on s'en apercoive — une regle
+# ecrite version par version est une regle qu'on oublie a la version
+# suivante. Celle-ci ne s'oubliera pas.
+#
+# Tous sont regenerables et SEEDES :
+#   uv run python demo_pipeline/build_dataset_v3.py
+#   uv run python demo_pipeline/build_dataset_v4.py
+#
 # Les .json (baseline, build_report, manifest, episode_eval_report) restent
 # SUIVIS : ce sont eux qui portent les chiffres, et ils pesent 4 Ko.
-notebooks/datasets/v3/*/training_features.parquet
-notebooks/datasets/v3/*/eval_set.parquet
+notebooks/datasets/**/*.parquet
 
-# Artefacts d'etape v3. Celui qui est DEPLOYE est suivi, lui, dans
-# apps/excubia-ml/models/v3-current-1m/ — c'est la copie qui compte.
+# Artefacts d'etape. Celui qui est DEPLOYE est suivi, lui, dans
+# apps/excubia-ml/models/ — c'est la copie qui compte. Exception assumee :
+# v2, dont l'artefact est suivi ici depuis l'origine (voir plus haut).
 notebooks/datasets/v3/*/artifacts/*.joblib
+notebooks/datasets/v4/**/*.joblib
 
 # Rapports d'evaluation : on suit LES CHIFFRES (report.json) et leur rendu
 # (report.md), pas les artefacts regenerables a partir d'eux.

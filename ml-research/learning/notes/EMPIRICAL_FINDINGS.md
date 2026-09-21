@@ -1,5 +1,30 @@
 # Empirical findings — measured on your actual data, 2026-09-01
 
+> ## ⚠️ MESURÉ SUR LE SIMULATEUR (dataset v2), PAS SUR L'USINE
+>
+> « Your actual data » désignait ici `notebooks/datasets/v2/` — la sortie du
+> générateur NumPy seedé. **Aucun chiffre de ce document n'a vu une machine
+> réelle.**
+>
+> Quatre de ses conclusions ne se transportent PAS à la télémétrie réelle,
+> vérifié le 2026-09-21 sur `datasets/v1` :
+>
+> | Constat d'ici | Sur le réel |
+> |---|---|
+> | `mean` est trimodal (0,05 / 3,2 / 4,4 A) | **unimodal**, μ=3,003, σ=0,197 |
+> | 13,87 % de fenêtres au repos | **0,00 %** sous 1 A |
+> | les ~1 % de fausses alarmes sont des fenêtres de transition | pas de transitions : pas d'état OFF |
+> | règle « capteur bloqué » à 0 faux positif sur 38 141 | **66 sur 15 334** (0,43 %) |
+> | la séparation par machine est « presque vide » | écart de **2,3×** entre plis LOGO |
+>
+> Ce qui transporte : `range ≡ max − min`, `corr(mean, deviation) = 1,0`, rang
+> 7 sur 8, et `contamination="auto"` inutilisable.
+>
+> Rien ici n'est faux. Il manquait simplement cette ligne en tête, et quatre
+> constats ont été lus comme des propriétés de l'usine pendant trois semaines.
+>
+> Suite : [`../walkthroughs/04_improvement_experiments.md`](../walkthroughs/04_improvement_experiments.md).
+
 Everything below was **run against your own parquet files and your saved
 `isolation_forest_current.joblib`**, not inferred from the docs. Each claim
 carries the command that produced it. These findings drive the curriculum.

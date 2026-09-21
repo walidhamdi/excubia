@@ -87,8 +87,22 @@ rather than as announced reviews.
 
 ---
 
+## Walkthroughs — mesurés sur données réelles
+
+Les documents de [`walkthroughs/`](walkthroughs/) ne remplacent pas le
+curriculum : ils lui donnent des portes de sortie sur des chiffres réels.
+
+| Niveau | Porte désormais disponible |
+|---|---|
+| L10 Splitting & leakage | `eval_set` de v1 est un sur-ensemble de `train` à 44,7 % — expliquer pourquoi la borne MA-SK-02 n'est pas négociable |
+| L11 Cross-validation | pourquoi la LOGO ne peut PAS estimer le rappel ici (2 plis sur 3 sans positif), et ce qu'elle mesure quand même |
+| L13 Thresholds | [`03_the_threshold_is_the_model.md`](walkthroughs/03_the_threshold_is_the_model.md) — même modèle, précision 1,000 ou 0,238 selon le seuil seul |
+| L14 Evaluation | [`02_first_real_evaluation.md`](walkthroughs/02_first_real_evaluation.md) — ROC-AUC 0,9934 à côté d'une précision de 0,238 |
+| L15 Reproducibility | [`01_reproducible_training.md`](walkthroughs/01_reproducible_training.md) — pourquoi le seuil se reproduit et pas le sha256 |
+
 ## Session log
 
 | Date | Lesson | Result | Notes |
 |---|---|---|---|
 | 2026-09-01 | — | Curriculum built | Folder analysed, 3 research agents, data profiled and model re-run |
+| 2026-09-21 | — | Première évaluation réelle | CLI `excubia-train`/`excubia-evaluate`. Sur v1, la règle en place bat le modèle (PR-AUC 0,9826 contre 0,9522). 4 constats de `EMPIRICAL_FINDINGS.md` ne transfèrent pas. Tests 187 → 221 |

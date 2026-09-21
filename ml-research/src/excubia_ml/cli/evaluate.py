@@ -219,7 +219,15 @@ def main(argv=None) -> int:
         import joblib
         manifest = json.loads((a.model / "manifest.json").read_text(encoding="utf-8"))
         model = joblib.load(a.model / manifest["artifact"])
-        det = IsolationForestDetector(model, name=f"iforest:{manifest['model_version']}")
+        # Le modele dicte ses colonnes : un modele a 6 features score sur 6
+        # features. Passer par `feature_matrix` (qui en impose 8) leverait —
+        # ce qui vaut mieux qu'un score silencieusement faux, mais empecherait
+        # de mesurer les variantes.
+        det = IsolationForestDetector(
+            model,
+            name=f"iforest:{manifest['model_version']}",
+            columns=tuple(manifest["feature_columns"]),
+        )
         detectors.append(det)
         if "threshold" in manifest:
             shipped_thresholds[det.name] = float(manifest["threshold"])
