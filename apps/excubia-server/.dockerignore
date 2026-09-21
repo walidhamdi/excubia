@@ -1,0 +1,18 @@
+# Backend host-build variant — we DELIBERATELY include node_modules and dist
+# because they're pre-built on the host and copied into the image. Excluding
+# them here would defeat the whole point of this approach.
+
+.env
+.env.*
+!.env.example
+*.log
+.git
+.gitignore
+.vscode
+.idea
+coverage
+.turbo
+RUN.md
+
+# Test outputs — nothing runtime needs
+test-results

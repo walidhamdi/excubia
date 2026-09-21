@@ -1,14 +1,25 @@
-import { Injectable, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, OnModuleInit, OnModuleDestroy, Inject, forwardRef } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as mqtt from 'mqtt';
 import { PrismaService } from '../prisma/prisma.service';
 import { EscalationService } from '../escalation/escalation.service';
 import { EventsGateway } from './events.gateway';
-import { RepairOrderDedupRegistry } from './repair-order-dedup-registry';
+import { JetsonRegistryService } from '../jetsons/jetson-registry.service';
 import { SensorSnapshotBuilder } from './sensor-snapshot-builder';
 import { KnowledgeBaseHintProvider } from './knowledge-base-hint-provider';
+import { FaultEpisodeRegistry } from './fault-episode-registry';
+import { LivenessRegistry } from '../common/liveness-registry';
+import { classifyCurrent, classifyVibration } from './sensor-thresholds';
 import { JetsonHeartbeatService } from './jetson-heartbeat.service';
+import { MACHINE_REALTIME_VIEW, withJetsonPresence } from '../machines/machine-view';
 import type { AppConfig } from '../config/configuration';
+import type { AuthUser } from '../auth/auth-user';
+import { ValidationRequestsService } from '../validation/validation-requests.service';
+import { MlScoringService } from '../ml/ml-scoring.service';
+import type { MlWindowVerdict } from '../ml/ml-scoring.service';
+import { decideMlAlert } from './ml-alert-policy';
+import { machineStatusFor } from './machine-status-map';
+import { MachineStateRecorderService } from '../machine-state/machine-state-recorder.service';
 
 @Injectable()
 export class MqttGatewayService implements OnModuleInit, OnModuleDestroy {
@@ -19,11 +30,17 @@ export class MqttGatewayService implements OnModuleInit, OnModuleDestroy {
     private prisma: PrismaService,
     private escalation: EscalationService,
     private wsGateway: EventsGateway,
+    private jetsons: JetsonRegistryService,
     private readonly configService: ConfigService<AppConfig, true>,
-    private dedup: RepairOrderDedupRegistry,
     private snapshot: SensorSnapshotBuilder,
+    private episodes: FaultEpisodeRegistry,
+    private liveness: LivenessRegistry,
     private kbHints: KnowledgeBaseHintProvider,
     private jetsonHeartbeat: JetsonHeartbeatService,
+    @Inject(forwardRef(() => ValidationRequestsService))
+    private validation: ValidationRequestsService,
+    private mlScoring: MlScoringService,
+    private stateRecorder: MachineStateRecorderService,
   ) {}
 
   async onModuleInit() {
@@ -77,10 +94,19 @@ export class MqttGatewayService implements OnModuleInit, OnModuleDestroy {
     const machineIdentifier = parts[2];
     const messageType = parts[3];
 
-    // Cherche la machine par nom ou ID
-    const machine = await this.findMachine(machineIdentifier);
+    const { machine, jetsonId } = await this.resolveTarget(machineIdentifier);
+    // Signe de vie : une lecture capteur prouve que le boîtier est vivant,
+    // même si son heartbeat suivant n'est pas encore dû. On le nourrit AVANT
+    // tout traitement — même une trame qu'on écarte ensuite atteste la vie.
+    if (jetsonId) this.liveness.touch(jetsonId, machine?.id ?? null);
     if (!machine) {
-      this.logger.warn(`Machine inconnue: ${machineIdentifier}`);
+      // Boitier reconnu mais sans machine affectee : etat normal d'un Jetson
+      // en stock ou en cours de reaffectation, pas une anomalie.
+      if (jetsonId) {
+        this.logger.debug(`Boitier ${machineIdentifier} non lie — trame ignoree`);
+      } else {
+        this.logger.warn(`Emetteur inconnu: ${machineIdentifier}`);
+      }
       return;
     }
 
@@ -110,21 +136,53 @@ export class MqttGatewayService implements OnModuleInit, OnModuleDestroy {
   // TROUVER LA MACHINE
   // ============================================
 
-  private async findMachine(identifier: string) {
-    // Cherche par ID exact
-    let machine = await this.prisma.machine.findUnique({
-      where: { id: identifier },
-    });
-
-    // Sinon cherche par nom (partiel)
-    if (!machine) {
-      machine = await this.prisma.machine.findFirst({
-        where: { name: { contains: identifier, mode: 'insensitive' } },
-      });
+  /**
+   * Resout la machine destinataire d'une trame de capteur.
+   *
+   * Le topic porte l'identite du BOITIER (son matricule), plus celle de la
+   * machine : depuis le lot flotte, un boitier est deplacable, c'est donc lui
+   * qui parle et le serveur qui dit quelle machine il surveille.
+   *
+   * CONTINUITE — cette bascule ne casse aucun appareil en service : le
+   * matricule des boitiers migres vaut l'ancien `Machine.id`, precisement la
+   * valeur qu'ils publient deja (`cfg["machine_id"]` cote edge). Aucun reflash
+   * n'est requis pour que la resolution fonctionne.
+   *
+   * Le repli par NOM est conserve : la vision publie encore sous
+   * `excubia/machines/{machine_name}/vision` (app.py). Le retirer couperait
+   * ce flux. Il disparaitra avec la bascule MQTT stricte, hors de ce lot.
+   */
+  private async resolveTarget(identifier: string): Promise<{
+    machine: {
+      id: string;
+      companyId: string;
+      name: string;
+      learningMode: string;
+      sleepMode: boolean;
+    } | null;
+    jetsonId: string | null;
+  }> {
+    const jetson = await this.jetsons.findByMatricule(identifier);
+    if (jetson) {
+      // Boitier connu mais NON LIE : il est vivant et le dira via son
+      // heartbeat, mais ses mesures ne concernent aucune machine. On ne
+      // fabrique donc aucun evenement — ce serait inventer de la telemetrie.
+      return { machine: jetson.machine, jetsonId: jetson.id };
     }
 
-    return machine;
+    // `learningMode` et `sleepMode` sont SELECTIONNES, et ce n'est pas
+    // cosmetique : `onEpisodeTransition` et `createAutoTicket` les lisent pour
+    // taire une machine en rodage ou en sommeil. Absents du select, ils
+    // valaient `undefined`, la condition etait toujours fausse, et la garde ne
+    // s'est jamais declenchee — des machines declarees en SHADOW emettaient
+    // ordres et questions comme les autres.
+    const byName = await this.prisma.machine.findFirst({
+      where: { name: { contains: identifier, mode: 'insensitive' } },
+      select: { id: true, companyId: true, name: true, learningMode: true, sleepMode: true },
+    });
+    return { machine: byName, jetsonId: null };
   }
+
 
   // ============================================
   // HANDLERS PAR TYPE DE CAPTEUR
@@ -134,21 +192,60 @@ export class MqttGatewayService implements OnModuleInit, OnModuleDestroy {
     const state = this.classifyCurrentState(data.rms || data.value || 0);
     const event = await this.createEvent(machine.id, 'CURRENT', data, state);
 
+    // Un ordre par EPISODE : on signale CHAQUE lecture, en panne ou non, et
+    // seul le front montant en ouvre un. Le retour à la normale ferme
+    // l'épisode — c'est lui qui rend la panne suivante détectable.
+    //
+    // POSÉ AVANT `updateMachineStatus`, et c'est le sens de l'ordre : celui-ci
+    // lit `anyFaulted` pour décider de la catégorie. En le posant après, la
+    // trame écrivait la période avec le drapeau de la trame PRÉCÉDENTE, et la
+    // période `ERROR` accusait une trame de retard sur `Machine.status`
+    // — mesuré à +2,05 s contre +4,11 s en sortie.
+    const currentTransition = this.episodes.observe(machine.id, 'CURRENT', state === 'OVERCURRENT');
+
     // Mise à jour statut machine
     await this.updateMachineStatus(machine.id, state);
 
-    // Si surconsommation → créer ticket
-    if (state === 'OVERCURRENT') {
+    await this.onEpisodeTransition(machine, 'CURRENT', currentTransition, state, event);
+    if (currentTransition === 'opened') {
       await this.createAutoTicket(machine, event, 'CRITICAL', `Surconsommation detectee: ${data.rms}A`);
     }
+
+    // ---- SCORING ML, HORS DU CHEMIN CRITIQUE -------------------------------
+    //
+    // `void` et non `await`, deliberement. `handleMessage` est attendu par le
+    // handler MQTT ; y placer un aller-retour reseau de 2 s serialiserait
+    // l'ingestion derriere le sidecar, et a 2 s de cadence par machine cela
+    // fabriquerait un retard qui ne se resorbe jamais.
+    //
+    // `observeCurrent` enveloppe tout son corps dans un try/catch : une
+    // promesse rejetee flottante fait tomber Node sous `unhandledRejection`.
+    //
+    // Placee EN DERNIER pour qu'elle ne puisse ni retarder, ni reordonner, ni
+    // lever dans `createEvent`, `updateMachineStatus`, `episodes.observe` ou
+    // `createAutoTicket`. Le detecteur a seuils reste le chemin produit ; ceci
+    // s'ajoute et n'enleve rien.
+    //
+    // Le `.then` ne change RIEN a cette propriete : il n'y a toujours pas de
+    // `await` ici, donc l'ingestion n'attend ni le sidecar ni l'ouverture d'un
+    // ordre. En mode `shadow`, `observeCurrent` rend un tableau vide et la
+    // suite ne fait rien du tout.
+    void this.mlScoring
+      .observeCurrent(machine, data, event?.id)
+      .then((verdicts) => this.onMlVerdicts(machine, verdicts))
+      .catch((err) =>
+        this.logger.error(`chemin ML ignore : ${(err as Error).message}`),
+      );
   }
 
   private async handleVibrationEvent(machine: any, data: any) {
     const anomalyScore = data.anomaly_score || 0;
-    const state = anomalyScore > 0.8 ? 'ANOMALY' : anomalyScore > 0.5 ? 'WARNING' : 'NORMAL';
+    const state = classifyVibration(anomalyScore);
     const event = await this.createEvent(machine.id, 'VIBRATION', data, state);
 
-    if (state === 'ANOMALY') {
+    const vibrationTransition = this.episodes.observe(machine.id, 'VIBRATION', state === 'ANOMALY');
+    await this.onEpisodeTransition(machine, 'VIBRATION', vibrationTransition, state, event);
+    if (vibrationTransition === 'opened') {
       await this.createAutoTicket(machine, event, 'HIGH', `Vibration anormale detectee: score ${anomalyScore}`);
     }
   }
@@ -162,33 +259,33 @@ export class MqttGatewayService implements OnModuleInit, OnModuleDestroy {
 
     const event = await this.createEvent(machine.id, 'TOWER', data, state);
 
-    // Mise à jour statut machine
-    const machineStatus = state === 'RED' ? 'ERROR' : state === 'GREEN' ? 'RUNNING' : state === 'ORANGE' ? 'IDLE' : 'OFF';
-    await this.updateMachineStatus(machine.id, machineStatus);
+    // Mise à jour statut machine. updateMachineStatus mappe déjà
+    // RED→ERROR · ORANGE→IDLE · GREEN→RUNNING via son statusMap ; on lui passe
+    // l'état brut. (Avant on passait 'IDLE', absent du statusMap → orange
+    // retombait à tort en OFF.)
+    const errorCode = data.errorCode || data.error_code;
+    const message = data.message || 'Tour lumineuse rouge - machine en erreur';
+    // Posé AVANT `updateMachineStatus` : celui-ci lit `anyFaulted`.
+    const transition = this.episodes.observe(machine.id, 'TOWER', state === 'RED');
 
-    // Si rouge → créer ticket
-    if (state === 'RED') {
-      const errorCode = data.errorCode || data.error_code;
-      const message = data.message || 'Tour lumineuse rouge - machine en erreur';
+    await this.updateMachineStatus(machine.id, state);
+    await this.onEpisodeTransition(machine, 'TOWER', transition, state, event);
 
-      // Vérifier si un ticket ouvert existe déjà pour cette machine
-      const existingTicket = await this.prisma.repairOrder.findFirst({
+    if (transition === 'opened') {
+      await this.createAutoTicket(machine, event, 'HIGH', message, errorCode);
+    } else if (transition === 'ongoing' && errorCode) {
+      // Épisode déjà ouvert : la tour apporte son code erreur, on enrichit
+      // l'ordre de CET épisode plutôt que d'en créer un second.
+      const current = await this.prisma.repairOrder.findFirst({
         where: { machineId: machine.id, status: { in: ['OPEN', 'ASSIGNED', 'IN_PROGRESS'] } },
         orderBy: { createdAt: 'desc' },
       });
-
-      if (existingTicket && errorCode) {
-        // Mettre à jour le ticket existant avec le code erreur de la tour
+      if (current && !current.errorCode) {
         await this.prisma.repairOrder.update({
-          where: { id: existingTicket.id },
-          data: {
-            errorCode,
-            description: `${message} | ${existingTicket.description || ''}`,
-          },
+          where: { id: current.id },
+          data: { errorCode, description: `${message} | ${current.description || ''}` },
         });
-        this.logger.log(`Ticket ${existingTicket.id.substring(0, 8)} mis à jour avec errorCode #${errorCode}`);
-      } else {
-        await this.createAutoTicket(machine, event, 'HIGH', message, errorCode);
+        this.logger.log(`Ticket ${current.id.substring(0, 8)} enrichi du code #${errorCode}`);
       }
     }
   }
@@ -197,7 +294,16 @@ export class MqttGatewayService implements OnModuleInit, OnModuleDestroy {
     const state = data.error_code ? 'ERROR' : data.state || 'NORMAL';
     const event = await this.createEvent(machine.id, 'VISION', data, state, data.priority);
 
-    if (state === 'ERROR' || data.error_code) {
+    const faulted = state === 'ERROR' || Boolean(data.error_code);
+    // La vision pilote aussi l'etat machine (table: vision -> machine ERROR).
+    // Event-only: elle n'emet qu'en panne, donc cet ERROR ne se leve qu'au
+    // retour normal d'un AUTRE capteur ou au reset manuel — jamais par minuterie.
+    // Posé AVANT `updateMachineStatus` : celui-ci lit `anyFaulted`.
+    const visionTransition = this.episodes.observe(machine.id, 'VISION', faulted);
+
+    await this.updateMachineStatus(machine.id, faulted ? 'ERROR' : 'RUNNING');
+    await this.onEpisodeTransition(machine, 'VISION', visionTransition, state, event);
+    if (visionTransition === 'opened') {
       await this.createAutoTicket(
         machine,
         event,
@@ -209,12 +315,27 @@ export class MqttGatewayService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async handleFusionEvent(machine: any, data: any) {
-    // Événement de fusion des 4 capteurs (décision combinée du Jetson)
-    const event = await this.createEvent(machine.id, 'VISION', data, data.state, data.priority);
+    // Événement de fusion des 4 capteurs (décision combinée du Jetson).
+    //
+    // `FUSION` et non `VISION` : la cle du registre d'episodes dit `FUSION`, le
+    // `metric` de la demande de validation dit `FUSION`, et ce troisieme point
+    // disait `VISION`. La demande partait donc avec une valeur ABSENTE de
+    // l'enum `SensorType` — insert refuse par Prisma, erreur avalee par le
+    // try/catch de `onEpisodeTransition`, et ZERO etiquette pour toute panne
+    // detectee par fusion, sans que rien ne le signale.
+    //
+    // Les replier sur `VISION` aurait fait pire : les deux flux auraient
+    // partage la cle `machineId:VISION` et se seraient masques l'un l'autre
+    // dans le registre.
+    const event = await this.createEvent(machine.id, 'FUSION', data, data.state, data.priority);
+
+    const fusionFaulted = data.state === 'ERROR' && data.priority >= 40;
+    // Posé AVANT `updateMachineStatus` : celui-ci lit `anyFaulted`.
+    const fusionTransition = this.episodes.observe(machine.id, 'FUSION', fusionFaulted);
 
     await this.updateMachineStatus(machine.id, data.state === 'ERROR' ? 'ERROR' : data.state === 'RUNNING' ? 'RUNNING' : 'IDLE');
-
-    if (data.state === 'ERROR' && data.priority >= 40) {
+    await this.onEpisodeTransition(machine, 'FUSION', fusionTransition, data.state, event);
+    if (fusionTransition === 'opened') {
       await this.createAutoTicket(
         machine,
         event,
@@ -230,11 +351,9 @@ export class MqttGatewayService implements OnModuleInit, OnModuleDestroy {
   // ============================================
 
   private classifyCurrentState(rms: number): string {
-    if (rms < 0.1) return 'OFF';
-    if (rms < 0.8) return 'STANDBY';
-    if (rms < 5) return 'RUNNING';
-    if (rms < 9) return 'PEAK';
-    return 'OVERCURRENT';
+    // Bandes centralisees + documentees (voir sensor-thresholds.ts), a garder
+    // synchronisees avec le simulateur.
+    return classifyCurrent(rms);
   }
 
     private async createEvent(
@@ -255,46 +374,277 @@ export class MqttGatewayService implements OnModuleInit, OnModuleDestroy {
       include: { machine: true },
     });
 
+
     // Émettre en temps réel via WebSocket
-    this.wsGateway.emitNewEvent(event);
+    this.wsGateway.emitNewEvent(event.machine.companyId, event);
 
     return event;
   }
 
   private async updateMachineStatus(machineId: string, state: string) {
-    const statusMap: Record<string, string> = {
-      OFF: 'OFF',
-      STANDBY: 'IDLE',
-      RUNNING: 'RUNNING',
-      PEAK: 'RUNNING',
-      OVERCURRENT: 'ERROR',
-      ERROR: 'ERROR',
-      RED: 'ERROR',
-      GREEN: 'RUNNING',
-      ORANGE: 'IDLE',
-    };
-
-    const status = statusMap[state] || 'OFF';
+    const { status, known } = machineStatusFor(state);
+    if (!known) {
+      this.logger.warn(
+        `[STATUT NON MAPPE] machine=${machineId} etat="${state}" — replie sur OFF. ` +
+          `Ajouter cette bande a STATUS_MAP si elle est legitime.`,
+      );
+    }
 
     // Vérifier si c'est un arrêt planifié
+    let isPlanned = false;
     if (status === 'OFF' || status === 'IDLE') {
-      const isPlanned = await this.escalation.isPlannedStop(machineId);
-      if (isPlanned) {
-        await this.prisma.machine.update({
-          where: { id: machineId },
-          data: { status: 'PLANNED_STOP' },
-        });
-        return;
-      }
+      isPlanned = await this.escalation.isPlannedStop(machineId);
+    }
+
+    // ---- HISTOIRE DES ÉTATS, HORS DU CHEMIN CRITIQUE ----------------------
+    //
+    // Posée ICI et non dans les quatre appelants : les quatre y convergent, et
+    // dupliquer l'appel ferait diverger un jour l'un des quatre. Posée AVANT le
+    // `return` de la branche « arrêt planifié », sinon celle-ci — le seul cas
+    // où la machine est explicitement à l'arrêt — ne serait jamais enregistrée.
+    //
+    // `void` : jamais attendu, ne rejette jamais. `handleMessage` est attendu
+    // par le handler MQTT ; y ajouter des écritures serialiserait l'ingestion.
+    //
+    // PLUS DE DÉCALAGE D'UNE TRAME. `episodes.observe` est désormais appelé
+    // AVANT `updateMachineStatus` dans les quatre handlers, donc `anyFaulted`
+    // reflète la trame COURANTE et la frontière ERROR est posée à la trame près.
+    // Mesuré avant/après sur le parc de démonstration : entrée +2,05 s → +0,04 s,
+    // sortie +4,11 s → une seule frontière antidatée.
+    //
+    // La cadence observée du boîtier fixe le délai de confirmation RUNNING↔IDLE :
+    // trente secondes valent une trame à 30 s et quinze à 2 s. Voir
+    // `LivenessRegistry.availabilityDwellFor`.
+    void this.stateRecorder.recordSensorFrame(
+      machineId,
+      status,
+      { planned: isPlanned, faulted: this.episodes.anyFaulted(machineId) },
+      'mqtt',
+      this.liveness.availabilityDwellFor(machineId),
+    );
+
+    // `lastEventAt` accompagne CHAQUE écriture de `status`, dans la même
+    // requête : zéro aller-retour supplémentaire. C'est ce qui rend la colonne
+    // `status` datable — sans elle, une valeur périmée est indiscernable d'une
+    // valeur fraîche, et c'est ainsi que MA-SK-02 a pu afficher RUNNING après
+    // 27 jours de silence. Le chien de garde part de là.
+    const seenAt = new Date();
+
+    if (isPlanned) {
+      await this.prisma.machine.update({
+        where: { id: machineId },
+        data: { status: 'PLANNED_STOP', lastEventAt: seenAt },
+      });
+      return;
     }
 
     await this.prisma.machine.update({
       where: { id: machineId },
-      data: { status: status as any },
+      data: { status: status as any, lastEventAt: seenAt },
     });
-    // Émettre la mise à jour machine en temps réel
-    const updatedMachine = await this.prisma.machine.findUnique({ where: { id: machineId } });
-    if (updatedMachine) this.wsGateway.emitMachineUpdate(updatedMachine);
+    // Émettre la mise à jour machine en temps réel, avec la MÊME projection
+    // que la lecture HTTP. Sans les relations, le dashboard recevait une
+    // machine sans boîtier, sans zone et sans techniciens toutes les 2 s, et
+    // les effaçait à l'écran alors qu'ils étaient intacts en base.
+    const updatedMachine = await this.prisma.machine.findUnique({
+      where: { id: machineId },
+      include: MACHINE_REALTIME_VIEW,
+    });
+    if (updatedMachine) this.wsGateway.emitMachineUpdate(updatedMachine.companyId, updatedMachine);
+  }
+
+  /**
+   * Ouvre / ferme une demande de validation au rythme des episodes.
+   *
+   * `opened`  -> on POSE la question, routee vers les techniciens assignes.
+   * `cleared` -> on FERME la fenetre capteurs, sans fermer la question : la
+   *              machine est repartie, mais on ignore toujours si la panne
+   *              etait reelle. C'est justement ce qu'on demande.
+   *
+   * SHADOW et sleepMode sont exclus, pour la meme raison qu'aucun ordre n'y
+   * est cree : on ne derange pas un technicien pour une machine dont on sait
+   * qu'elle n'est pas en service. La consequence — ces periodes ne produisent
+   * pas d'etiquettes — est assumee et documentee.
+   *
+   * Best effort : une demande qui echoue ne doit jamais empecher la creation
+   * de l'ordre de reparation, qui est le chemin d'exploitation.
+   */
+  private async onEpisodeTransition(
+    machine: any,
+    metric: string,
+    transition: string,
+    /**
+     * Bande PRECISE du classifieur au moment de la transition.
+     *
+     * Lue seulement sur `opened` : sur `cleared` elle porte l'etat NORMAL
+     * (RUNNING, GREEN…), ce qui est exact mais sans emploi — la fenetre est
+     * deja etiquetee par la bande qui l'a ouverte.
+     */
+    band: string,
+    event?: { id?: string },
+  ) {
+    if (transition !== 'opened' && transition !== 'cleared') return;
+    if (machine.learningMode === 'SHADOW' || machine.sleepMode === true) return;
+
+    try {
+      if (transition === 'opened') {
+        await this.validation.open({
+          kind: 'FAULT_REAL',
+          machineId: machine.id,
+          companyId: machine.companyId,
+          metric: metric as any,
+          windowStart: new Date(),
+          detectedEventType: band,
+          eventId: event?.id ?? null,
+        });
+      } else {
+        await this.validation.closeWindow(machine.id, metric as any, new Date());
+      }
+    } catch (err) {
+      this.logger.error(
+        `Demande de validation (${metric}, ${transition}) impossible : ${(err as Error).message}`,
+      );
+    }
+  }
+
+  /**
+   * Ce qu'on fait des verdicts du modele. VIDE en mode `shadow`.
+   *
+   * ANTI-REBOND. Les fenetres durent 60 s et glissent de 10 s : un defaut
+   * soutenu produit un `alert` toutes les 10 s, avec 83 % de recouvrement.
+   * Sans episode, une seule panne ouvrirait une dizaine d'ordres. On passe
+   * donc par le MEME registre que le detecteur a seuils, sous la cle
+   * `ML_CURRENT` — valeur reservee dans `SensorType` exactement pour ca :
+   * partager `CURRENT` ferait que l'episode du modele et l'episode « 9 A
+   * depasses » se masqueraient mutuellement, alors qu'on veut pouvoir les
+   * COMPARER.
+   *
+   * Consequence de duree, a connaitre : l'episode ne se ferme qu'une fois que
+   * les fenetres ont fini de balayer le defaut, soit ~60 s apres sa fin, et le
+   * rearmement de 30 s s'ajoute par-dessus. Deux ordres ML pour la meme
+   * machine sont donc espaces d'au moins ~90 s.
+   *
+   * Meilleur effort, comme `onEpisodeTransition` : appele depuis un `.then`
+   * non attendu, cette methode ne doit jamais rejeter.
+   */
+  private async onMlVerdicts(machine: any, verdicts: MlWindowVerdict[]) {
+    for (const verdict of verdicts) {
+      try {
+        const transition = this.episodes.observe(
+          machine.id,
+          'ML_CURRENT',
+          verdict.alert,
+        );
+
+        // Le seuil couvrait-il la fenetre que le modele vient de juger ?
+        //
+        // La question porte sur la DUREE de la fenetre et non sur l'instant
+        // present : le verdict arrive ~60 s apres le debut du defaut, quand
+        // l'episode a seuils peut deja etre clos.
+        //
+        // BASE DE TEMPS : horloge SERVEUR, pas `verdict.windowStart`. Ce
+        // dernier est un horodatage APPAREIL, et le registre d'episodes
+        // horodate avec `Date.now()`. Les comparer melangerait deux bases dont
+        // l'ecart mesure ici atteint 136,5 s — plus qu'une fenetre entiere, ce
+        // qui ferait taire le modele pour toute panne a seuils vieille de
+        // moins de trois minutes.
+        //
+        // La fenetre se ferme a l'instant ou sa derniere trame est ingeree :
+        // les `windowSeconds` d'horloge serveur qui precedent sont donc la
+        // periode pendant laquelle ses trames sont arrivees, quel que soit le
+        // decalage constant entre appareil et serveur.
+        const covered = this.episodes.wasFaultedSince(
+          machine.id,
+          'CURRENT',
+          Date.now() - verdict.windowSeconds * 1000,
+        );
+
+        switch (decideMlAlert(transition, covered)) {
+          case 'suppressed-by-threshold':
+            // Pas un rejet : le modele a CONFIRME un defaut deja pris en
+            // charge. Le fait reste lisible dans `MlWindowScore`
+            // (`alert = true`, `mode = 'ACTIVE'`) ; ce qu'on refuse est le
+            // second ordre pour la meme panne.
+            this.logger.log(
+              `[ML] ${machine.name} — anomalie confirmee par le modele ` +
+                `(score ${verdict.anomalyScore.toFixed(3)} > ${verdict.threshold.toFixed(3)}), ` +
+                `le detecteur a seuils couvre deja cet episode : aucun ordre supplementaire`,
+            );
+            break;
+
+          case 'open':
+            await this.openMlEpisode(machine, verdict);
+            break;
+
+          case 'close':
+            await this.onEpisodeTransition(
+              machine,
+              'ML_CURRENT',
+              'cleared',
+              'ANOMALY',
+            );
+            break;
+
+          case 'none':
+            break;
+        }
+      } catch (err) {
+        this.logger.error(
+          `[ML] verdict ignore pour ${machine.name ?? machine.id} : ${(err as Error).message}`,
+        );
+      }
+    }
+  }
+
+  /**
+   * Ouvre l'episode ML : evenement dedie, question au terrain, ordre.
+   *
+   * L'EVENEMENT EST DEDIE, et ce n'est pas cosmetique. `RepairOrder.eventId`
+   * est `@unique` : reutiliser le releve capteur qui a clos la fenetre ferait
+   * collision des que le detecteur a seuils a ouvert un ordre sur ce meme
+   * releve. Un evenement `ML_CURRENT` propre evite la collision ET donne la
+   * provenance — `event.sensorType` distingue un ordre du modele d'un ordre de
+   * seuil, sans ajouter de colonne a `RepairOrder`.
+   */
+  private async openMlEpisode(machine: any, verdict: MlWindowVerdict) {
+    const event = await this.createEvent(
+      machine.id,
+      'ML_CURRENT',
+      {
+        anomalyScore: verdict.anomalyScore,
+        threshold: verdict.threshold,
+        modelVersion: verdict.modelVersion,
+        windowStart: verdict.windowStart.toISOString(),
+        windowEnd: verdict.windowEnd.toISOString(),
+        mean: verdict.mean,
+        deviation: verdict.deviation,
+      },
+      'ANOMALY',
+    );
+
+    await this.onEpisodeTransition(machine, 'ML_CURRENT', 'opened', 'ANOMALY', event);
+
+    // Ce que la phrase dit, et ce qu'elle ne dit pas. Elle nomme le mecanisme
+    // reel — un score appris compare a un seuil — et le modele qui l'a produit.
+    // Elle ne pretend pas que le modele « comprend » la panne : il signale une
+    // fenetre qui ne ressemble pas a la marche normale de CETTE machine.
+    const description =
+      `Anomalie detectee par le modele (IsolationForest ${verdict.modelVersion}) : ` +
+      `score ${verdict.anomalyScore.toFixed(3)} > seuil ${verdict.threshold.toFixed(3)}, ` +
+      `moyenne ${verdict.mean.toFixed(2)} A sur une fenetre de 60 s. ` +
+      `Le detecteur a seuils n'a rien signale sur cette fenetre.`;
+
+    // HIGH et non CRITICAL : un ecart appris est une preuve plus faible qu'un
+    // depassement mesure de 9 A. `createAutoTicket` est reutilise TEL QUEL —
+    // rodage, sommeil, politique d'escalade, fiche de connaissance et
+    // instantane capteurs s'appliquent donc a l'identique.
+    await this.createAutoTicket(
+      machine,
+      event,
+      'HIGH',
+      description,
+      'ML_ANOMALY_CURRENT',
+    );
   }
 
   private async createAutoTicket(
@@ -325,45 +675,46 @@ export class MqttGatewayService implements OnModuleInit, OnModuleDestroy {
       return null;
     }
 
-    // Verrou immédiat — poser AVANT toute vérification async
-    const activeLockAge = this.dedup.ageOfActiveLock(machine.id);
-    if (activeLockAge !== null) {
-      this.logger.debug(`Verrou actif pour ${machine.name} (${Math.round(activeLockAge / 1000)}s), pas de doublon`);
-      // Mettre à jour le ticket existant avec errorCode si fourni
-      if (errorCode) {
-        const recent = await this.prisma.repairOrder.findFirst({
-          where: { machineId: machine.id },
-          orderBy: { createdAt: 'desc' },
-        });
-        if (recent && !recent.errorCode) {
-          await this.prisma.repairOrder.update({
-            where: { id: recent.id },
-            data: { errorCode, description: `${description} | ${recent.description || ''}` },
-          });
-          this.logger.log(`Ticket ${recent.id.substring(0, 8)} mis à jour avec #${errorCode}`);
-        }
-      }
-      return null;
-    }
-    // Poser le verrou IMMÉDIATEMENT
-    this.dedup.acquire(machine.id);
+    // Plus aucune déduplication ICI : l'appelant n'entre dans cette méthode que
+    // sur un front montant, un épisode par (machine, métrique). Les deux
+    // verrous précédents la doublaient — et le second, « un seul ordre ouvert
+    // par machine », faisait bien pire que dédupliquer : il SUPPRIMAIT la
+    // deuxième panne de la journée tant que la première n'était pas close.
+    // Deux pannes distinctes doivent donner deux ordres, même si le premier
+    // est encore ouvert.
 
-    const existingTicket = await this.prisma.repairOrder.findFirst({
-      where: {
-        machineId: machine.id,
-        status: { in: ['OPEN', 'ASSIGNED', 'IN_PROGRESS'] },
-      },
-      orderBy: { createdAt: 'desc' },
+    // ============================================
+    // POLITIQUE D'ESCALADE — visibilite AVANT blocage
+    // ============================================
+    //
+    // L'escalade devient le SEUL chemin de notification : une machine sans
+    // regle ne previendra personne. Et comme l'etiquette d'apprentissage nait
+    // desormais a la RESOLUTION d'un ordre, une machine mal configuree cesse
+    // silencieusement d'alimenter le jeu de donnees — la telemetrie continue
+    // d'arriver, et rien ne le signale.
+    //
+    // ON SIGNALE D'ABORD, ON REFUSE MAINTENANT. Le WARN a precede le blocage
+    // d'un lot entier, le temps que l'encart « machines sans politique » du
+    // dashboard soit lu et que les regles du parc soient converties. Aucune
+    // machine EMETTRICE n'est aujourd'hui sans politique — la bascule ne coupe
+    // donc aucun flux vivant.
+    //
+    // CE QUI N'EST PAS PERDU. L'`Event` a deja ete ecrit plus haut : la
+    // telemetrie et la trace de la panne survivent intactes. On refuse
+    // seulement d'OUVRIR UN ORDRE que personne ne recevra — un ordre sans
+    // destinataire n'est pas une alerte, c'est une ligne qui vieillit.
+    const policy = await this.escalation.findMatchingRule({
+      machineId: machine.id,
+      priority,
     });
-    if (existingTicket) {
-      this.logger.debug(`Ticket déjà ouvert pour ${machine.name}, pas de doublon`);
-      if (errorCode && !existingTicket.errorCode) {
-        await this.prisma.repairOrder.update({
-          where: { id: existingTicket.id },
-          data: { errorCode, description: `${description} | ${existingTicket.description || ''}` },
-        });
-      }
-      return existingTicket;
+    if (!policy) {
+      this.logger.error(
+        `[ESCALADE MANQUANTE] Ordre REFUSE — ${machine.name} (societe ${machine.companyId}) : ` +
+          `aucune politique d'escalade ne correspond a cette machine, personne ne serait prevenu. ` +
+          `Le releve et l'evenement sont conserves. ` +
+          `Configurez une regle dans Reglages > Escalade, section « machines sans politique ».`,
+      );
+      return null;
     }
 
     // Chercher dans la base de connaissances
@@ -381,13 +732,70 @@ export class MqttGatewayService implements OnModuleInit, OnModuleDestroy {
         errorCode,
         sensorSnapshot,
       },
+      // Même forme que GET /tickets : le ticket part en temps réel avec sa
+      // relation `machine`, sinon le dashboard affiche « undefined » jusqu'au
+      // refresh (le socket ne portait que `machineId`, pas l'objet machine).
+      include: { machine: true, assignedTo: true, escalations: true },
     });
 
     this.logger.log(`Ticket AUTO créé: ${ticket.id} | ${machine.name} | ${priority} | ${description}`);
-        this.wsGateway.emitNewTicket(ticket);
+        this.wsGateway.emitNewTicket(machine.companyId, ticket);
     // Déclencher l'escalade niveau 1
     await this.escalation.triggerEscalation(ticket.id, 1);
 
     return ticket;
+  }
+
+  /**
+   * Reset manuel de l'etat d'erreur d'une machine (bouton « Reinitialiser /
+   * Acquitter »). CONDITION-DRIVEN, jamais de minuterie : on cloture les
+   * episodes ouverts et on repasse la machine en IDLE (efface le badge ERREUR).
+   * L'etat continue de suivre les lectures — si le device emet encore la panne,
+   * la prochaine lecture en bande la remet en ERROR (nouvel episode passe le
+   * cooldown anti-rebond).
+   */
+  async resetMachineState(machineId: string, user: AuthUser) {
+    const machine = await this.prisma.machine.findUnique({
+      where: { id: machineId },
+      select: { id: true, companyId: true, name: true },
+    });
+    // Scoping societe : un CLIENT_ADMIN ne reinitialise que ses machines. 404
+    // (et non 403) pour ne pas divulguer l'existence d'une machine d'une autre
+    // societe.
+    if (!machine || (user.role !== 'SUPER_ADMIN' && machine.companyId !== user.companyId)) {
+      throw new NotFoundException('Machine introuvable');
+    }
+
+    this.episodes.acknowledge(machineId);
+    await this.prisma.machine.update({
+      where: { id: machineId },
+      data: { status: 'IDLE' },
+    });
+
+    // Cinquieme ecrivain de `Machine.status`, et le seul declenche par un
+    // humain. Sur une machine qui TOURNE, ce bouton ecrit `IDLE` sans rien
+    // mesurer : la periode qui en decoule est donc reelle mais DECLAREE, et
+    // `openedBy: 'reset'` est ce qui permettra plus tard d'expliquer un arret
+    // qui n'a aucune cause capteur — plutot que de le laisser mysterieux.
+    //
+    // Les deux contributions vont ensemble : l'acquittement ci-dessus vient
+    // d'eteindre tous les episodes, donc la panne tombe dans le meme geste.
+    void this.stateRecorder.recordSensorFrame(
+      machineId,
+      'IDLE',
+      { planned: false, faulted: false },
+      'reset',
+    );
+    const updated = await this.prisma.machine.findUnique({
+      where: { id: machineId },
+      include: MACHINE_REALTIME_VIEW,
+    });
+    if (updated)
+        this.wsGateway.emitMachineUpdate(
+          updated.companyId,
+        withJetsonPresence(updated, (id) => this.liveness.thresholdFor(id)),
+      );
+    this.logger.log(`[RESET] ${machine.name}: etat reinitialise (IDLE), episodes clotures`);
+    return updated;
   }
 }

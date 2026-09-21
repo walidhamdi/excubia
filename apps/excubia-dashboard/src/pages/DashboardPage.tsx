@@ -1,14 +1,21 @@
-import { C, statusColor, priorityColor, ticketStatusColor, sensorIcon } from '../constants/colors'
+import { C, statusColor, statusLabel, priorityColor, ticketStatusColor, sensorIcon } from '../constants/colors'
 import { Badge } from '../components/ui/Badge'
 import { Card } from '../components/ui/Card'
 import { StatCard } from '../components/ui/StatCard'
 import { EmptyState } from '../components/ui/EmptyState'
 import { SectionHeader } from '../components/ui/SectionHeader'
 import { getSleepState } from '../utils/sleepState'
+import { DashboardAnalytics } from '../components/DashboardAnalytics'
 import type { Machine, Ticket, Event } from '../types/domain'
+import { displayState } from '../types/domain'
 
-export function DashboardPage({ machines, tickets, events, openTickets, errorMachines, zones: _zones, onSelectMachine }: {
-  machines: Machine[]; tickets: Ticket[]; events: Event[]; openTickets: Ticket[]; errorMachines: Machine[]; zones: string[]; onSelectMachine: (id: string) => void
+export function DashboardPage({ machines, tickets, events, openTickets, errorMachines, zones: _zones, onSelectMachine, selectedCompanyId, onOpenAnalytics, superAdmin }: {
+  machines: Machine[]; tickets: Ticket[]; events: Event[]; openTickets: Ticket[]; errorMachines: Machine[]; zones: string[]
+  onSelectMachine: (id: string) => void
+  selectedCompanyId: string
+  onOpenAnalytics: () => void
+  /** Passe tel quel au résumé Analytics, qui décide seul quoi en faire. */
+  superAdmin?: boolean
 }) {
   return (
     <div>
@@ -44,7 +51,7 @@ export function DashboardPage({ machines, tickets, events, openTickets, errorMac
           }
 
           const sleepState = getSleepState(m)
-          const sleepBorderColor = sleepState === 'overdue' ? C.rd : sleepState === 'sleeping' ? C.am : (statusColor[m.status] || C.td)
+          const sleepBorderColor = sleepState === 'overdue' ? C.rd : sleepState === 'sleeping' ? C.am : (statusColor[displayState(m)] || C.td)
           const sleepClass = sleepState === 'overdue' ? 'sleep-overdue' : sleepState === 'sleeping' ? 'sleep-normal' : ''
           return (
             <Card key={m.id} onClick={() => onSelectMachine(m.id)} className={sleepClass} style={{ cursor: 'pointer', borderLeft: `3px solid ${sleepBorderColor}`, padding: 14 }}>
@@ -58,7 +65,7 @@ export function DashboardPage({ machines, tickets, events, openTickets, errorMac
                   <div style={{ color: C.td, fontSize: 10, marginTop: 2 }}>{m.brand} • {m.zone} • {m.line || '—'} {(m.config as any)?.jetsonIp ? '🟢' : '⏳'}</div>
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
-                  <Badge text={m.status} color={statusColor[m.status] || C.td} />
+                  <Badge text={statusLabel[displayState(m)] ?? displayState(m)} color={statusColor[displayState(m)] || C.td} />
                   {machineTickets.length > 0 && <Badge text={`${machineTickets.length} ticket${machineTickets.length > 1 ? 's' : ''}`} color={C.rd} />}
                 </div>
               </div>
@@ -122,6 +129,9 @@ export function DashboardPage({ machines, tickets, events, openTickets, errorMac
           ))}
         </Card>
       </div>
+
+      {/* Résumé Analytics — bloc séparé, scopé comme le reste de l'écran. */}
+      <DashboardAnalytics selectedCompanyId={selectedCompanyId} onOpenDetail={onOpenAnalytics} superAdmin={superAdmin} />
     </div>
   )
 }

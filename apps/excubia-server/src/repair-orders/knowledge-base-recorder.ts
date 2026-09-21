@@ -1,5 +1,5 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { PrismaService } from '../prisma/prisma.service';
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import { TENANT_PRISMA, type TenantPrisma } from '../prisma/tenant-prisma';
 
 /**
  * Records the side-effect write to the KnowledgeBase that occurs when a ticket
@@ -17,17 +17,31 @@ import { PrismaService } from '../prisma/prisma.service';
 export class KnowledgeBaseRecorder {
   private readonly logger = new Logger(KnowledgeBaseRecorder.name);
 
-  constructor(private prisma: PrismaService) {}
+  constructor(@Inject(TENANT_PRISMA) private prisma: TenantPrisma) {}
 
   async recordResolution(ticket: {
     errorCode: string | null;
     description: string | null;
-    machine: { type: string; brand: string } | null;
+    machine: { type: string; brand: string; companyId?: string } | null;
   }) {
     if (!ticket.errorCode) return;
 
+    /**
+     * La deduplication est bornee A LA SOCIETE DE LA MACHINE.
+     *
+     * `TenantPrisma` borne deja cette lecture pour un role tenant — mais PAS
+     * pour un SUPER_ADMIN, dont les requetes ne sont pas scopees. Un
+     * proprietaire de plateforme resolvant un ordre incrementait donc les
+     * occurrences de la fiche d'une AUTRE societe, la premiere trouvee portant
+     * ce code erreur. Les codes erreur KOMAX etant les memes partout, le cas
+     * n'a rien de theorique.
+     *
+     * Le filtre est explicite et non delegue : c'est la seule facon qu'il
+     * tienne quel que soit l'appelant.
+     */
+    const scope = ticket.machine?.companyId ? { companyId: ticket.machine.companyId } : {};
     const existing = await this.prisma.knowledgeBase.findFirst({
-      where: { errorCode: ticket.errorCode },
+      where: { errorCode: ticket.errorCode, ...scope },
     });
 
     if (existing) {
@@ -47,6 +61,7 @@ export class KnowledgeBaseRecorder {
           title: ticket.description || `Erreur ${ticket.errorCode}`,
           machineType: ticket.machine?.type || '',
           brand: ticket.machine?.brand || '',
+          ...(ticket.machine?.companyId ? { companyId: ticket.machine.companyId } : {}),
           solutions: [],
           symptoms: [],
           causes: [],

@@ -1,0 +1,40 @@
+# ============================================================================
+# excubia-dashboard — one container: nginx serving the React build
+#
+# Self-contained: no infra dependencies. The bundled JS calls the backend
+# over the network (http://localhost:3001 by default — see VITE_API_URL).
+#
+# Bring up:   docker compose up -d --build
+# Open:       http://localhost:8088
+# ============================================================================
+
+services:
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      # Same fix as backend — bypass docker bridge for the npm ci step.
+      network: host
+      args:
+        # Baked into the JS bundle at build time. `localhost` is correct when
+        # the browser and the backend live on the same host as this container.
+        # For a remote deploy, override before `docker compose up --build`:
+        #   VITE_API_URL=https://api.example.com docker compose up -d --build
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:3001}
+    image: excubia-frontend:latest
+    container_name: excubia-frontend
+    restart: unless-stopped
+    ports:
+      # Host 8088 → container 80 (nginx's default). Avoids colliding with any
+      # other web server on the host.
+      - "${FRONTEND_PORT:-8088}:80"
+    networks:
+      - excubia-network
+
+networks:
+  # Shared with backend + edge composes so cross-compose service discovery
+  # works. Created once with:
+  #   docker network create excubia-network
+  excubia-network:
+    external: true
+    name: excubia-network

@@ -3,7 +3,7 @@ import jsPDF from 'jspdf'
 import autoTable from 'jspdf-autotable'
 import * as XLSX from 'xlsx'
 import { LineChart, Line, BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts'
-import { C, priorityColor, statusColor, ticketStatusColor } from '../constants/colors'
+import { C, priorityColor, statusColor, statusLabel, ticketStatusColor } from '../constants/colors'
 import { Badge } from '../components/ui/Badge'
 import { Btn } from '../components/ui/Btn'
 import { Card } from '../components/ui/Card'
@@ -13,8 +13,25 @@ import { Select } from '../components/ui/Select'
 import { StatCard } from '../components/ui/StatCard'
 import { api } from '../services/apiClient'
 import type { Machine, User } from '../types/domain'
+import { displayState } from '../types/domain'
 
-export function AnalyticsPage({ machines, users }: { machines: Machine[]; users: User[] }) {
+/**
+ * Analytics, scopée société.
+ *
+ * `machines` et `users` arrivent déjà filtrés par le sélecteur (App les charge
+ * avec `withCompany`), donc les listes déroulantes Zone / Machine / Technicien
+ * le sont aussi. Restait la requête KPI, qui agrégeait toutes les usines —
+ * y compris sur une société sans aucune machine.
+ *
+ * Les exports PDF et Excel se construisent à partir de `kpis` et de `machines` :
+ * scoper la source suffit à scoper ce qui en sort.
+ */
+export function AnalyticsPage({ machines, users, selectedCompanyId, companyName }: {
+  machines: Machine[]
+  users: User[]
+  selectedCompanyId: string
+  companyName: string | null
+}) {
   const [kpis, setKpis] = useState<any>(null)
   const [filters, setFilters] = useState({ from: '', to: '', zone: 'ALL', machineId: 'ALL', userId: 'ALL', priority: 'ALL', period: 'month' })
 
@@ -38,6 +55,8 @@ export function AnalyticsPage({ machines, users }: { machines: Machine[]; users:
     if (filters.machineId !== 'ALL') params.set('machineId', filters.machineId)
     if (filters.userId !== 'ALL') params.set('userId', filters.userId)
     if (filters.priority !== 'ALL') params.set('priority', filters.priority)
+    // Le sélecteur de société, comme pour Machines, Zones et Tickets.
+    if (selectedCompanyId) params.set('companyId', selectedCompanyId)
 
     try {
       const data = await api.get(`/analytics/kpis?${params.toString()}`)
@@ -45,7 +64,7 @@ export function AnalyticsPage({ machines, users }: { machines: Machine[]; users:
     } catch (e) { console.error(e) }
   }
 
-  useEffect(() => { loadKpis() }, [filters])
+  useEffect(() => { loadKpis() }, [filters, selectedCompanyId])
 
   const exportPDF = () => {
     if (!kpis) return
@@ -67,6 +86,9 @@ export function AnalyticsPage({ machines, users }: { machines: Machine[]; users:
     doc.setFontSize(9)
     doc.text(`Généré le ${now} à ${new Date().toLocaleTimeString()}`, 14, 32)
     doc.text(`Période : ${periodLabel}`, 14, 38)
+    // Un rapport exporté circule hors de l'application : sans le nom de la
+    // société il devient impossible de savoir ce qu'il couvre.
+    doc.text(`Société : ${companyName ?? 'Toutes les sociétés'}`, 100, 25)
     if (filters.zone !== 'ALL') doc.text(`Zone : ${filters.zone}`, 100, 38)
     if (filters.machineId !== 'ALL') doc.text(`Machine : ${machines.find(m => m.id === filters.machineId)?.name || ''}`, 100, 32)
     doc.setTextColor(74, 94, 128)
@@ -268,6 +290,9 @@ export function AnalyticsPage({ machines, users }: { machines: Machine[]; users:
     // Sheet 1 — KPIs
     const kpiData = [
       ['EXCUBIA — Rapport Analytics'],
+      // Même raison que pour le PDF : un classeur qui circule doit porter le
+      // périmètre qu'il couvre.
+      ['Société', companyName ?? 'Toutes les sociétés'],
       ['Généré le', new Date().toLocaleDateString('fr-FR')],
       ['Période', filters.period === 'today' ? "Aujourd'hui" : filters.period === 'week' ? '7 jours' : filters.period === 'month' ? '30 jours' : 'Tout'],
       [],
@@ -481,7 +506,7 @@ export function AnalyticsPage({ machines, users }: { machines: Machine[]; users:
                       <td style={{ padding: '10px 12px', color: C.cy, fontSize: 13, fontWeight: 600 }}>{m.totalAlerts}</td>
                       <td style={{ padding: '10px 12px', color: m.totalDowntime > 120 ? C.rd : C.am, fontSize: 13, fontWeight: 600 }}>{formatMinutes(m.totalDowntime)}</td>
                       <td style={{ padding: '10px 12px', color: m.mttr > 30 ? C.am : C.gn, fontSize: 13, fontWeight: 600 }}>{m.mttr} min</td>
-                      <td style={{ padding: '10px 12px' }}><Badge text={m.status} color={statusColor[m.status] || C.td} /></td>
+                      <td style={{ padding: '10px 12px' }}><Badge text={statusLabel[displayState(m)] ?? displayState(m)} color={statusColor[displayState(m)] || C.td} /></td>
                     </tr>
                   ))}
                   {kpis.machineStats.length === 0 && (

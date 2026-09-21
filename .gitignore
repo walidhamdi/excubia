@@ -56,3 +56,7 @@ docs.zip
 # Pre-demo Postgres dumps (~20 Mo each). Regenerables par pg_dump ; les
 # garder ici ferait grossir le depot d'un instantane par repetition.
 _ml_demo_backups/
+
+# Sauvegarde d'un `dist/` devenu root-owned par un build en conteneur.
+# Artefact de compilation : `npm run build` le reconstruit.
+dist.root-owned.bak/

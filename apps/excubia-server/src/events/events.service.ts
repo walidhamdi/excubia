@@ -1,9 +1,11 @@
-import { Injectable } from '@nestjs/common';
-import { PrismaService } from '../prisma/prisma.service';
+import { Inject, Injectable } from '@nestjs/common';
+import { TENANT_PRISMA, type TenantPrisma } from '../prisma/tenant-prisma';
+import { viaMachineScope } from '../auth/company-read-scope';
+import type { AuthUser } from '../auth/auth-user';
 
 @Injectable()
 export class EventsService {
-  constructor(private prisma: PrismaService) {}
+  constructor(@Inject(TENANT_PRISMA) private prisma: TenantPrisma) {}
 
   async create(data: {
     machineId: string;
@@ -33,8 +35,10 @@ export class EventsService {
     from?: string;
     to?: string;
     limit?: number;
-  }) {
-    const where: any = {};
+  }, user?: AuthUser, companyId?: string) {
+    // Un evenement appartient a une machine, donc a une societe : le selecteur
+    // le filtre par cette relation.
+    const where: any = { ...viaMachineScope(user, companyId) };
     if (filters?.machineId) where.machineId = filters.machineId;
     if (filters?.sensorType) where.sensorType = filters.sensorType;
     if (filters?.state) where.state = filters.state;

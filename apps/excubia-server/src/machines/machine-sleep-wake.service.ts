@@ -1,5 +1,6 @@
-import { Injectable } from '@nestjs/common';
-import { PrismaService } from '../prisma/prisma.service';
+import { Inject, Injectable } from '@nestjs/common';
+import { TENANT_PRISMA, type TenantPrisma } from '../prisma/tenant-prisma';
+import { MachineStateRecorderService } from '../machine-state/machine-state-recorder.service';
 
 /**
  * Owns the sleep / wake / wake-extend state machine and the per-machine sleep
@@ -12,7 +13,14 @@ import { PrismaService } from '../prisma/prisma.service';
  */
 @Injectable()
 export class MachineSleepWakeService {
-  constructor(private prisma: PrismaService) {}
+  constructor(@Inject(TENANT_PRISMA) private prisma: TenantPrisma,
+    private readonly stateRecorder: MachineStateRecorderService,
+  ) {}
+
+  /** Notifie l'enregistreur de periodes. Jamais attendu, ne leve jamais. */
+  private notify(machineId: string, sleeping: boolean): void {
+    void this.stateRecorder.record(machineId, 'SLEEP', { active: sleeping }, 'sleep');
+  }
 
   async setSleepMode(
     id: string,
@@ -29,7 +37,11 @@ export class MachineSleepWakeService {
       const expectedEnd = duration > 0
         ? new Date(now.getTime() + duration * 60 * 1000)
         : null;
-      return this.prisma.machine.update({
+      // La machine entre en sommeil : une DECLARATION, donc immediate.
+      // Le motif est lu par l'enregistreur sur `Machine.sleepReason`, qui
+      // n'a pas encore ete ecrit a cet instant — d'ou l'ordre : on ecrit
+      // d'abord, on enregistre apres, dans le `.then`.
+      const updated = await this.prisma.machine.update({
         where: { id },
         data: {
           sleepMode: true,
@@ -47,6 +59,8 @@ export class MachineSleepWakeService {
           wakeBy: null,
         },
       });
+      this.notify(id, true);
+      return updated;
     } else {
       // Réveil simple (legacy : passe par /wake pour traçabilité complète)
       return this.wake(id, source || 'ADMIN_DASHBOARD', userId);
@@ -62,7 +76,10 @@ export class MachineSleepWakeService {
     userId?: string,
   ) {
     const now = new Date();
-    return this.prisma.machine.update({
+    // Reveil : la periode SLEEP se ferme. `wake()` DETRUIT `sleepReason`
+    // et `sleepStartedAt` — c'est justement pour cela que la periode,
+    // elle, conserve le motif et la duree.
+    const updated = await this.prisma.machine.update({
       where: { id },
       data: {
         sleepMode: false,
@@ -79,6 +96,8 @@ export class MachineSleepWakeService {
         wakePendingSince: null,
       },
     });
+    this.notify(id, false);
+    return updated;
   }
 
   // ============================================
@@ -94,7 +113,10 @@ export class MachineSleepWakeService {
       ? machine.sleepExpectedEndAt
       : new Date();
     const newEnd = new Date(baseDate.getTime() + additionalMinutes * 60 * 1000);
-    return this.prisma.machine.update({
+    // Reveil : la periode SLEEP se ferme. `wake()` DETRUIT `sleepReason`
+    // et `sleepStartedAt` — c'est justement pour cela que la periode,
+    // elle, conserve le motif et la duree.
+    const updated = await this.prisma.machine.update({
       where: { id },
       data: {
         sleepExpectedEndAt: newEnd,
@@ -107,6 +129,8 @@ export class MachineSleepWakeService {
         wakeBy: userId || null,
       },
     });
+    this.notify(id, false);
+    return updated;
   }
 
   // ============================================

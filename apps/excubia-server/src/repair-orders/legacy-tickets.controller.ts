@@ -1,5 +1,10 @@
 import { Controller, Get, Post, Put, Delete, Param, Body, Query } from '@nestjs/common';
 import { RepairOrdersService } from './repair-orders.service';
+import { CurrentUser } from '../auth/current-user.decorator';
+import type { AuthUser } from '../auth/auth-user';
+import { ValidatedBody } from '../common/validation.pipe';
+import { assignRepairOrderSchema, createRepairOrderSchema, resolveRepairOrderSchema } from '../common/schemas';
+import { RequirePermission } from '../rbac/permissions.guard';
 
 /**
  * Backward-compatible alias for the historical /tickets/* surface. Every
@@ -15,58 +20,89 @@ import { RepairOrdersService } from './repair-orders.service';
 export class LegacyTicketsController {
   constructor(private readonly repairOrdersService: RepairOrdersService) {}
 
+  /**
+   * `companyId` n'a d'effet que pour un SUPER_ADMIN — c'est le selecteur de
+   * societe du dashboard. Les autres roles sont deja bornes par TenantPrisma,
+   * et une valeur etrangere y est refusee (403) plutot qu'ignoree.
+   */
+  @RequirePermission('ticket:read')
   @Get()
-  findAll(@Query('status') status?: string, @Query('machineId') machineId?: string) {
-    if (status) return this.repairOrdersService.findByStatus(status as any);
+  findAll(
+    @CurrentUser() user: AuthUser,
+    @Query('status') status?: string,
+    @Query('machineId') machineId?: string,
+    @Query('companyId') companyId?: string,
+  ) {
+    if (status) return this.repairOrdersService.findByStatus(status as any, user, companyId);
     if (machineId) return this.repairOrdersService.findByMachine(machineId);
-    return this.repairOrdersService.findAll();
+    return this.repairOrdersService.findAll(user, companyId);
   }
 
+  @RequirePermission('ticket:read')
   @Get(':id')
   findOne(@Param('id') id: string) {
     return this.repairOrdersService.findOne(id);
   }
 
+  @RequirePermission('ticket:create')
   @Post()
-  create(@Body() data: { machineId: string; priority?: any; description?: string; errorCode?: string }) {
+  create(@ValidatedBody(createRepairOrderSchema) data: { machineId: string; priority?: any; description?: string; errorCode?: string }) {
     return this.repairOrdersService.create(data);
   }
 
+  @RequirePermission('ticket:assign')
   @Put(':id/assign')
-  assign(@Param('id') id: string, @Body() data: { userId: string }) {
+  assign(@Param('id') id: string, @ValidatedBody(assignRepairOrderSchema) data: { userId: string }) {
     return this.repairOrdersService.assign(id, data.userId);
   }
 
+  @RequirePermission('ticket:update')
+  @Post(':id/accept')
+  accept(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.repairOrdersService.accept(id, user);
+  }
+
+  @RequirePermission('ticket:update')
   @Put(':id/start')
   start(@Param('id') id: string) {
     return this.repairOrdersService.start(id);
   }
 
+  @RequirePermission('ticket:update')
   @Put(':id/resolve')
-  resolve(@Param('id') id: string, @Body() data: {
-    report: string;
-    photos?: string[];
-    audioUrl?: string;
-    feedbackType?: 'TRUE_POSITIVE' | 'FALSE_POSITIVE_SENSOR' | 'FALSE_POSITIVE_STOP' | 'FALSE_POSITIVE_ENV' | 'FALSE_POSITIVE_OTHER' | 'PREVENTIVE';
+  resolve(@Param('id') id: string, @CurrentUser() user: AuthUser, @ValidatedBody(resolveRepairOrderSchema) data: {
+    // Contrat structure (v2) — voir `common/vocabularies.ts`.
+    decision?: any;
+    falseAlarmReason?: any;
+    actionTaken?: any;
+    faultType?: any;
+    component?: any;
+    rootCause?: any;
+    comment?: string;
+    // Forme heritee (v1), acceptee le temps que le mobile bascule.
+    report?: string;
+    feedbackType?: any;
     feedbackSubcategory?: string;
     feedbackComment?: string;
-    feedbackBy?: string;
+    photos?: string[];
+    audioUrl?: string;
   }) {
-    return this.repairOrdersService.resolve(id, data);
+    return this.repairOrdersService.resolve(id, user, data);
   }
 
+  @RequirePermission('ticket:read')
   @Get('feedback/stats')
-  getFeedbackStats(@Query('machineId') machineId?: string) {
-    return this.repairOrdersService.getFeedbackStats(machineId);
+  getFeedbackStats(
+    @CurrentUser() user: AuthUser,
+    @Query('machineId') machineId?: string,
+    @Query('companyId') companyId?: string,
+  ) {
+    return this.repairOrdersService.getFeedbackStats(machineId, user, companyId);
   }
 
+  @RequirePermission('ticket:close')
   @Put(':id/close')
   close(@Param('id') id: string) {
     return this.repairOrdersService.close(id);
-  }
-
-  @Delete(':id')
-  delete(@Param('id') id: string) {
-    return this.repairOrdersService.delete(id);
   }
 }

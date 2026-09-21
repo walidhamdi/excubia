@@ -1,0 +1,125 @@
+# ============================================================================
+# excubia-server — DEV variant (manual run)
+#
+# Difference vs docker-compose.yml:
+#   - postgres / mosquitto / minio  → auto-run, same as prod (same container
+#     names + same named volumes, so they share data with the prod compose).
+#   - backend                       → a plain node:20 box that stays IDLE
+#     (`sleep infinity`). It does NOT start the app. Your host source is
+#     bind-mounted at /app, so you run the app yourself with hot reload:
+#
+#   docker compose -f docker-compose.dev.yml up -d
+#   docker exec -it excubia-backend bash
+#     npm install            # first time only (populates the container's node_modules)
+#     npx prisma generate    # first time only (or after schema changes)
+#     npm run start:dev      # nest --watch, hot reload on :3001  → Ctrl+C to stop
+#
+# node_modules lives in a NAMED volume (backend_node_modules), so the container
+# has its own Linux-native deps and your host ./node_modules is left untouched.
+#
+# DB / MinIO point at the compose service names (postgres, minio) below — those
+# override whatever is in .env, so start:dev inside the container reaches the
+# containers, not your host's localhost.
+#
+# To ingest the REAL Jetson instead of the local broker, change MQTT_BROKER_URL
+# to mqtt://<jetson-ip>:1883.
+# ============================================================================
+
+services:
+  postgres:
+    image: timescale/timescaledb:latest-pg16
+    container_name: excubia-postgres
+    restart: always
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-excubia}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-excubia2026}
+      POSTGRES_DB: ${POSTGRES_DB:-excubia}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - excubia_postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-excubia} -d ${POSTGRES_DB:-excubia}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks:
+      - excubia-network
+
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: excubia-mosquitto
+    restart: always
+    ports:
+      - "${MOSQUITTO_PORT:-1883}:1883"
+      - "${MOSQUITTO_WS_PORT:-9001}:9001"
+    volumes:
+      - ./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - excubia_mosquitto:/mosquitto/data
+    networks:
+      - excubia-network
+
+  minio:
+    image: minio/minio
+    container_name: excubia-minio
+    restart: always
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-excubia}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-excubia2026}
+    ports:
+      - "${MINIO_API_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+    command: server /data --console-address ":9001"
+    volumes:
+      - excubia_minio:/data
+    networks:
+      - excubia-network
+
+  # ---- the one that changes: idle dev box, you start the app by hand ----
+  backend:
+    image: node:20
+    container_name: excubia-backend
+    working_dir: /app
+    command: sleep infinity          # container stays up; the app does NOT start
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mosquitto:
+        condition: service_started
+      minio:
+        condition: service_started
+    environment:
+      NODE_ENV: development
+      PORT: 3001
+      LOG_LEVEL: log
+      # service-name DNS — overrides .env's localhost so in-container run works
+      DATABASE_URL: postgresql://${POSTGRES_USER:-excubia}:${POSTGRES_PASSWORD:-excubia2026}@postgres:5432/${POSTGRES_DB:-excubia}
+      MQTT_BROKER_URL: mqtt://mosquitto:1883
+      MINIO_ENDPOINT: minio
+      MINIO_PORT: 9000
+      MINIO_USE_SSL: "false"
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-excubia}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-excubia2026}
+      MINIO_PUBLIC_URL: http://localhost:9000
+      MINIO_BUCKET: excubia
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-24h}
+      WAKE_CRON_ENABLED: ${WAKE_CRON_ENABLED:-false}
+    volumes:
+      - ./:/app                       # your live host source (hot reload)
+      - backend_node_modules:/app/node_modules  # container-owned deps
+    ports:
+      - "${BACKEND_PORT:-3001}:3001"
+    networks:
+      - excubia-network
+
+volumes:
+  excubia_postgres:
+  excubia_mosquitto:
+  excubia_minio:
+  backend_node_modules:
+
+networks:
+  excubia-network:
+    external: true
+    name: excubia-network

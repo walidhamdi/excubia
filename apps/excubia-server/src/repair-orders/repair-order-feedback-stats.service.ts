@@ -1,5 +1,7 @@
-import { Injectable } from '@nestjs/common';
-import { PrismaService } from '../prisma/prisma.service';
+import { Inject, Injectable } from '@nestjs/common';
+import { TENANT_PRISMA, type TenantPrisma } from '../prisma/tenant-prisma';
+import { viaMachineScope } from '../auth/company-read-scope';
+import type { AuthUser } from '../auth/auth-user';
 
 /**
  * Computes repair-order feedback KPIs (true-positive / false-positive /
@@ -15,10 +17,11 @@ import { PrismaService } from '../prisma/prisma.service';
  */
 @Injectable()
 export class RepairOrderFeedbackStatsService {
-  constructor(private prisma: PrismaService) {}
+  constructor(@Inject(TENANT_PRISMA) private prisma: TenantPrisma) {}
 
-  async compute(machineId?: string) {
-    const where: any = { feedbackType: { not: null } };
+  async compute(machineId?: string, user?: AuthUser, companyId?: string) {
+    // Meme relation que pour la liste d'ordres : la societe vient de la machine.
+    const where: any = { feedbackType: { not: null }, ...viaMachineScope(user, companyId) };
     if (machineId) where.machineId = machineId;
 
     const repairOrders = await this.prisma.repairOrder.findMany({
@@ -61,9 +64,14 @@ export class RepairOrderFeedbackStatsService {
       m.fpRate = m.total > 0 ? Math.round((m.falsePositive / m.total) * 100) : 0;
     }
 
-    // Total repair orders sans feedback
+    // Total repair orders sans feedback — meme scope societe que la liste
+    // au-dessus. Ce second compteur avait ete oublie a la premiere passe : un
+    // filtre pose sur une requete ne se propage pas a celle d'a cote.
     const totalAll = await this.prisma.repairOrder.count({
-      where: machineId ? { machineId } : {},
+      where: {
+        ...viaMachineScope(user, companyId),
+        ...(machineId ? { machineId } : {}),
+      },
     });
     const withoutFeedback = totalAll - totalWithFeedback;
 

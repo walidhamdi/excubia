@@ -1,13 +1,23 @@
-import { Injectable } from '@nestjs/common';
-import { PrismaService } from '../prisma/prisma.service';
+import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { TENANT_PRISMA, type TenantPrisma } from '../prisma/tenant-prisma';
+import { companyIdScope } from '../auth/company-read-scope';
+import type { AuthUser } from '../auth/auth-user';
 
 @Injectable()
 export class KnowledgeService {
-  constructor(private prisma: PrismaService) {}
+  constructor(@Inject(TENANT_PRISMA) private prisma: TenantPrisma) {}
 
-  async findAll(filters?: { machineType?: string; errorCode?: string; brand?: string }) {
+  async findAll(
+    filters?: { machineType?: string; errorCode?: string; brand?: string },
+    user?: AuthUser,
+    companyId?: string,
+  ) {
     return this.prisma.knowledgeBase.findMany({
       where: {
+        // Selecteur de societe — n'a d'effet que pour un SUPER_ADMIN, dont les
+        // lectures ne sont pas scopees. Les autres roles sont deja bornes par
+        // TenantPrisma, et un companyId etranger y est refuse (403).
+        ...companyIdScope(user, companyId),
         ...(filters?.machineType && { machineType: filters.machineType }),
         ...(filters?.errorCode && { errorCode: filters.errorCode }),
         ...(filters?.brand && { brand: filters.brand }),
@@ -20,13 +30,27 @@ export class KnowledgeService {
     return this.prisma.knowledgeBase.findFirst({ where: { errorCode } });
   }
 
+  /**
+   * Une fiche par son id.
+   *
+   * 404 et non « 200 null » quand elle est hors societe : le filtre tenant
+   * l'ecarte deja, mais renvoyer 200 avec un corps vide laissait l'appelant
+   * deviner qu'un id existe. Et les methodes qui enchainaient dessus
+   * plantaient en 500 sur un `null` — un 500 en dit plus long qu'un 404.
+   */
+  private async requireOwned(id: string) {
+    const kb = await this.prisma.knowledgeBase.findUnique({ where: { id } });
+    if (!kb) throw new NotFoundException('Fiche introuvable');
+    return kb;
+  }
+
   async findOne(id: string) {
-    return this.prisma.knowledgeBase.findUnique({ where: { id } });
+    return this.requireOwned(id);
   }
 
   async getInterventions(id: string) {
     // Récupérer la fiche
-    const kb = await this.prisma.knowledgeBase.findUnique({ where: { id } });
+    const kb = await this.requireOwned(id);
     if (!kb) return [];
 
     // Récupérer tous les tickets résolus avec ce errorCode
@@ -83,6 +107,7 @@ export class KnowledgeService {
   }
 
   async update(id: string, data: any) {
+    await this.requireOwned(id);
     return this.prisma.knowledgeBase.update({ where: { id }, data });
   }
 
@@ -94,7 +119,7 @@ export class KnowledgeService {
   }
 
   async addSolution(id: string, solution: string) {
-    const kb = await this.prisma.knowledgeBase.findUnique({ where: { id } });
+    const kb = await this.requireOwned(id);
     if (!kb) throw new Error('Knowledge not found');
     const solutions = Array.from(new Set([...(kb.solutions || []), solution]));
     return this.prisma.knowledgeBase.update({
@@ -104,7 +129,7 @@ export class KnowledgeService {
   }
 
   async removeSolution(id: string, solutionIndex: number) {
-    const kb = await this.prisma.knowledgeBase.findUnique({ where: { id } });
+    const kb = await this.requireOwned(id);
     if (!kb) throw new Error('Knowledge not found');
     const solutions = [...(kb.solutions || [])];
     solutions.splice(solutionIndex, 1);
@@ -118,8 +143,10 @@ export class KnowledgeService {
     return this.prisma.knowledgeBase.delete({ where: { id } });
   }
 
-  async getDistinctMachines() {
+  /** Alimente les filtres marque / type — scope comme la liste elle-meme. */
+  async getDistinctMachines(user?: AuthUser, companyId?: string) {
     const list = await this.prisma.knowledgeBase.findMany({
+      where: companyIdScope(user, companyId),
       select: { machineType: true, brand: true },
       distinct: ['machineType'],
     });

@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service';
 import { EscalationService } from './escalation.service';
+import { EscalationDeliveryService } from './escalation-delivery.service';
 
 /**
  * Owns the every-30s job that scans pending tickets and triggers escalation
@@ -20,6 +21,7 @@ export class EscalationCronService {
   constructor(
     private prisma: PrismaService,
     private escalation: EscalationService,
+    private delivery: EscalationDeliveryService,
   ) {}
 
   // ============================================
@@ -71,6 +73,16 @@ export class EscalationCronService {
             });
           }
         }
+
+        // …et la LIVRER. La trace en base disait qui aurait du etre prevenu ;
+        // elle ne prevenait personne. C'est le maillon qui manquait.
+        await this.delivery.deliver({
+          ticketId: ticket.id,
+          machineName: ticket.machine?.name ?? 'machine inconnue',
+          levelNumber: level.level,
+          userIds: level.users.map((u: { userId: string }) => u.userId),
+          description: ticket.description,
+        });
       }
     }
   }

@@ -5,7 +5,7 @@ import { s } from '../styles'
 import { KnowledgeGuide } from '../components/KnowledgeGuide'
 import { PreviousInterventions } from '../components/PreviousInterventions'
 import { AudioPlayer } from '../components/AudioPlayer'
-import type { ReportFormState } from '../types/reportForm.types'
+import { INITIAL_INTERVENTION_FORM, type InterventionFormState } from '../types/reportForm.types'
 import type { Ticket, User } from '../types/domain'
 import type { ScreenName } from '../navigation/screens'
 
@@ -16,7 +16,7 @@ export function TicketDetailScreen({
   user: User | null
   token: string
   setScreen: React.Dispatch<React.SetStateAction<ScreenName>>
-  setReportForm: React.Dispatch<React.SetStateAction<ReportFormState>>
+  setReportForm: React.Dispatch<React.SetStateAction<InterventionFormState>>
   takeCharge: (id: string) => Promise<void>
   requestReinforcement: () => Promise<void>
 }) {
@@ -143,7 +143,7 @@ export function TicketDetailScreen({
               )}
 
               {canResolve && (
-                <TouchableOpacity style={[s.btnAction, { backgroundColor: C.gn }]} onPress={() => { setReportForm({ action: '', report: '', photo: '', feedbackType: 'TRUE_POSITIVE', feedbackSubcategory: '', feedbackComment: '' }); setScreen('report') }}>
+                <TouchableOpacity style={[s.btnAction, { backgroundColor: C.gn }]} onPress={() => { setReportForm(INITIAL_INTERVENTION_FORM); setScreen('report') }}>
                   <Text style={s.btnActionText}>✅ Résoudre — Faire le rapport</Text>
                 </TouchableOpacity>
               )}

@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api } from '../services/apiClient'
+import { clearSession, getRefreshToken, setSession, setSessionLostHandler } from '../services/session'
 import type { User } from '../types/domain'
 
 export type LoginForm = { email: string; password: string }
@@ -29,10 +30,15 @@ export function useAuth() {
     try {
       setLoginError('')
       const data = await api.post('/auth/login', loginForm)
-      if (data.token) {
-        setToken(data.token)
+      const access = data?.accessToken ?? data?.token
+      if (access) {
+        // Les DEUX jetons sont confiés à `session.ts`, qui pilote seul le
+        // renouvellement. `token` reste dans l'état React parce que les écrans
+        // le passent encore ; il n'est plus ce qui authentifie.
+        setSession(access, data.refreshToken)
+        setToken(access)
         setUser(data.user)
-        return { ok: true, token: data.token, user: data.user }
+        return { ok: true, token: access, user: data.user }
       } else {
         setLoginError('Email ou mot de passe incorrect')
         return { ok: false, error: 'Email ou mot de passe incorrect' }
@@ -44,9 +50,23 @@ export function useAuth() {
   }
 
   const logout = () => {
+    // Déconnexion RÉELLE côté serveur : la famille de refresh tokens est
+    // révoquée. Sans cet appel, oublier le jeton en mémoire laisserait la
+    // session utilisable sept jours pour qui en a copié la valeur.
+    const refreshToken = getRefreshToken()
+    if (refreshToken) api.post('/auth/logout', { refreshToken }).catch(() => {})
+    clearSession()
     setToken('')
     setUser(null)
   }
+
+  // Le renouvellement peut échouer hors de tout écran (refresh expiré, session
+  // révoquée ailleurs). L'app doit alors revenir au login d'elle-même, plutôt
+  // que d'afficher des listes vides.
+  useEffect(() => {
+    setSessionLostHandler(() => { setToken(''); setUser(null) })
+    return () => setSessionLostHandler(null)
+  }, [])
 
   return { token, user, loginForm, setLoginForm, loginError, login, logout }
 }

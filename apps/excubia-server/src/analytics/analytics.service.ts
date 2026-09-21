@@ -1,31 +1,48 @@
-import { Injectable } from '@nestjs/common';
-import { PrismaService } from '../prisma/prisma.service';
+import { Inject, Injectable } from '@nestjs/common';
+import { TENANT_PRISMA, type TenantPrisma } from '../prisma/tenant-prisma';
+import { companyIdScope, machineCriteria } from '../auth/company-read-scope';
+import type { AuthUser } from '../auth/auth-user';
 
 @Injectable()
 export class AnalyticsService {
-  constructor(private prisma: PrismaService) {}
+  constructor(@Inject(TENANT_PRISMA) private prisma: TenantPrisma) {}
 
-  async getSystemHealth() {
-    const machines = await this.prisma.machine.findMany();
-    const totalEvents = await this.prisma.event.count();
-    const totalTickets = await this.prisma.repairOrder.count();
-    const openTickets = await this.prisma.repairOrder.count({ where: { status: { in: ['OPEN', 'ASSIGNED', 'IN_PROGRESS'] } } });
-    const users = await this.prisma.user.count();
+  async getSystemHealth(user?: AuthUser, companyId?: string) {
+    // Scope societe : direct pour machines et comptes, par la relation machine
+    // pour les evenements et les ordres, qui n'ont pas de societe a eux.
+    const own = companyIdScope(user, companyId);
+    const viaMachine = machineCriteria(user, companyId);
+    const byMachine = Object.keys(viaMachine).length ? { machine: viaMachine } : {};
 
+    // L'IP appartient desormais au boitier : on la lit via le Jetson lie.
+    const machines = await this.prisma.machine.findMany({
+      where: own,
+      include: { jetson: { select: { matricule: true, lastKnownIp: true, lastHeartbeatAt: true } } },
+    });
+    const totalEvents = await this.prisma.event.count({ where: byMachine });
+    const totalTickets = await this.prisma.repairOrder.count({ where: byMachine });
+    const openTickets = await this.prisma.repairOrder.count({
+      where: { status: { in: ['OPEN', 'ASSIGNED', 'IN_PROGRESS'] }, ...byMachine },
+    });
+    const users = await this.prisma.user.count({ where: own });
+
+    // Une machine « equipee » est une machine a laquelle un boitier est LIE.
+    // L'IP et le matricule decrivent ce boitier, plus l'equipement.
     const jetsons = machines
-      .filter(m => (m.config as any)?.jetsonIp)
+      .filter(m => m.jetson)
       .map(m => ({
         machineId: m.id,
         machineName: m.name,
+        matricule: m.jetson!.matricule,
         zone: m.zone,
-        ip: (m.config as any)?.jetsonIp,
+        ip: m.jetson!.lastKnownIp,
         sensors: (m.config as any)?.sensors || [],
         registeredAt: (m.config as any)?.registeredAt,
         status: m.status,
         lastHealthUpdate: (m.config as any)?.lastHealth || null,
       }));
 
-    const machinesWithoutJetson = machines.filter(m => !(m.config as any)?.jetsonIp);
+    const machinesWithoutJetson = machines.filter(m => !m.jetson);
 
     return {
       server: {
@@ -45,14 +62,23 @@ export class AnalyticsService {
       machinesWithoutJetson: machinesWithoutJetson.map(m => ({ id: m.id, name: m.name, zone: m.zone })),
     };
   }
-  async getKpis(filters: {
-    from?: string;
-    to?: string;
-    zone?: string;
-    machineId?: string;
-    userId?: string;
-    priority?: string;
-  }) {
+  async getKpis(
+    filters: {
+      from?: string;
+      to?: string;
+      zone?: string;
+      machineId?: string;
+      userId?: string;
+      priority?: string;
+    },
+    user?: AuthUser,
+    companyId?: string,
+  ) {
+    // TOUT ce que renvoie cette methode derive de `tickets` et `events` :
+    // KPIs, graphes, table machines, table techniciens. Scoper ces deux
+    // requetes scope donc l'ensemble — il n'y a pas d'agregat a borner
+    // separement, et rien qui puisse etre oublie plus bas.
+    const company = machineCriteria(user, companyId);
     const where: any = {};
     const machineWhere: any = {};
 
@@ -66,11 +92,15 @@ export class AnalyticsService {
     if (filters.priority) where.priority = filters.priority;
     if (filters.zone) machineWhere.zone = filters.zone;
 
-    // Tickets avec filtre zone via machine
+    // Zone et societe portent toutes deux sur la machine : on les FUSIONNE
+    // dans un seul `machine: {}`, sinon la seconde ecraserait la premiere.
+    const machineFilter = { ...company, ...(filters.zone ? { zone: filters.zone } : {}) };
+    const hasMachineFilter = Object.keys(machineFilter).length > 0;
+
     const tickets = await this.prisma.repairOrder.findMany({
       where: {
         ...where,
-        ...(filters.zone ? { machine: { zone: filters.zone } } : {}),
+        ...(hasMachineFilter ? { machine: machineFilter } : {}),
       },
       include: { machine: true, assignedTo: true },
       orderBy: { createdAt: 'desc' },
@@ -81,7 +111,7 @@ export class AnalyticsService {
       where: {
         ...(filters.from || filters.to ? { createdAt: where.createdAt } : {}),
         ...(filters.machineId ? { machineId: filters.machineId } : {}),
-        ...(filters.zone ? { machine: { zone: filters.zone } } : {}),
+        ...(hasMachineFilter ? { machine: machineFilter } : {}),
       },
       include: { machine: true },
     });

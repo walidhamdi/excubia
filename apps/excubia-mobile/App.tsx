@@ -2,18 +2,24 @@ import { useState } from 'react'
 import { useAuth } from './src/hooks/useAuth'
 import { useTickets } from './src/hooks/useTickets'
 import { useSocketEvents } from './src/hooks/useSocketEvents'
+import { useValidationRequests } from './src/hooks/useValidationRequests'
 import { useZoneSubscription } from './src/hooks/useZoneSubscription'
 import { LoginScreen } from './src/screens/LoginScreen'
 import { TicketsListScreen } from './src/screens/TicketsListScreen'
 import { TicketDetailScreen } from './src/screens/TicketDetailScreen'
 import { ReportFormScreen } from './src/screens/ReportFormScreen'
 import { CameraScreen } from './src/screens/CameraScreen'
+import { ValidationScreen } from './src/screens/ValidationScreen'
 import type { ScreenName } from './src/navigation/screens'
 
 export default function App() {
   const [screen, setScreen] = useState<ScreenName>('login')
   const auth = useAuth()
   const tickets = useTickets(auth.token, auth.user)
+  // La file « À valider » se charge des l'ouverture de session, pas a
+  // l'ouverture de l'ecran : la pastille du bouton doit etre juste avant meme
+  // qu'on y aille.
+  const validation = useValidationRequests(auth.token, auth.user)
 
   const { connected } = useSocketEvents({
     selectedTicket: tickets.selectedTicket,
@@ -31,6 +37,7 @@ export default function App() {
     if (result.ok) {
       setScreen('tickets')
       tickets.loadTickets(result.token)
+      void validation.load()
     }
   }
 
@@ -66,6 +73,21 @@ export default function App() {
         setSelectedTicket={tickets.setSelectedTicket}
         setScreen={setScreen}
         onLogout={handleLogout}
+        pendingValidations={validation.requests.length}
+      />
+    )
+  }
+
+  if (screen === 'validation') {
+    return (
+      <ValidationScreen
+        user={auth.user}
+        requests={validation.requests}
+        loading={validation.loading}
+        error={validation.error}
+        onRefresh={validation.load}
+        onAnswer={validation.answer}
+        setScreen={setScreen}
       />
     )
   }

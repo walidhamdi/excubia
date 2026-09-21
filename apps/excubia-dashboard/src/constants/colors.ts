@@ -5,8 +5,28 @@ export const C = {
   t: '#cbd5e1', td: '#4a5e80'
 }
 
+/**
+ * Couvre `MachineStatus` ET `MachineStateCategory`.
+ *
+ * Les deux ensembles se recoupent sans se confondre : `TELEMETRY_LOSS` et
+ * `SLEEP` n'existent QUE côté catégorie — ce sont les deux états qu'une
+ * `Machine.status` ne peut pas exprimer, et c'est pourquoi l'écran lit
+ * désormais la catégorie en priorité.
+ */
 export const statusColor: Record<string, string> = {
-  RUNNING: C.gn, IDLE: C.am, ERROR: C.rd, OFF: C.td, MAINTENANCE: C.pu, PLANNED_STOP: '#6366f1'
+  RUNNING: C.gn, IDLE: C.am, ERROR: C.rd, OFF: C.td, MAINTENANCE: C.pu, PLANNED_STOP: '#6366f1',
+  // Boîtier muet : gris-bleu volontairement terne. Ce n'est pas une panne de la
+  // machine — c'est une absence d'information, et la couleur ne doit pas
+  // prétendre en savoir plus que nous.
+  TELEMETRY_LOSS: '#64748b',
+  SLEEP: '#0ea5e9',
+}
+
+/** Libellé court affiché dans le badge. */
+export const statusLabel: Record<string, string> = {
+  RUNNING: 'EN MARCHE', IDLE: 'À L’ARRÊT', ERROR: 'ERREUR', OFF: 'ÉTEINTE',
+  MAINTENANCE: 'MAINTENANCE', PLANNED_STOP: 'ARRÊT PLANIFIÉ',
+  TELEMETRY_LOSS: 'BOÎTIER MUET', SLEEP: 'EN SOMMEIL',
 }
 
 export const priorityColor: Record<string, string> = {

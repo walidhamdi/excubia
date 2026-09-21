@@ -10,6 +10,7 @@ import { SectionHeader } from '../components/ui/SectionHeader'
 import { EmptyState } from '../components/ui/EmptyState'
 import { Select } from '../components/ui/Select'
 import { api } from '../services/apiClient'
+import { useConfirmPassword } from '../contexts/PasswordConfirmContext'
 import type { EscalationRule, Machine, User } from '../types/domain'
 
 export function AdminEscalationPage({ rules, users, machines, zones, onRefresh }: {

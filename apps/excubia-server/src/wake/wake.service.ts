@@ -56,7 +56,7 @@ export class WakeService {
       this.logger.log(`  → ${machine.name} : WAKE_PENDING activé (zone ${machine.zone})`);
 
       // Émettre l'événement WebSocket pour le dashboard admin
-      this.gateway.emitWakePending({
+      this.gateway.emitWakePending(machine.companyId, {
         machineId: machine.id,
         machineName: machine.name,
         zone: machine.zone,
@@ -78,9 +78,13 @@ export class WakeService {
   async detectPendingTimeouts() {
     if (!this.cronEnabled) return;
 
-    // Lire le timeout depuis Setting (default 15 min)
+    // Timeout depuis Setting (defaut 15 min). Un reglage est desormais
+    // identifie par (societe, cle) : ce cron tourne hors contexte tenant et
+    // lit donc la valeur PLATEFORME (companyId null). Un reglage par societe
+    // demanderait de resoudre la societe machine par machine — a faire quand
+    // le besoin apparaitra, pas avant.
     const setting = await this.prisma.setting.findUnique({
-      where: { key: 'wake.pendingTimeoutMinutes' },
+      where: { companyId_key: { companyId: null as never, key: 'wake.pendingTimeoutMinutes' } },
     });
     const timeoutMin = setting ? parseInt(setting.value, 10) : 15;
     const cutoff = new Date(Date.now() - timeoutMin * 60 * 1000);
@@ -119,7 +123,7 @@ export class WakeService {
 
       this.logger.warn(`  → ${machine.name} : RÉVEIL AUTO (personne n'a répondu en ${timeoutMin}min)`);
 
-      this.gateway.emitWakeDone({
+      this.gateway.emitWakeDone(machine.companyId, {
         machineId: machine.id,
         machineName: machine.name,
         zone: machine.zone,

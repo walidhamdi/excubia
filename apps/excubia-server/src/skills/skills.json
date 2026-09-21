@@ -1,0 +1,11 @@
+{
+  "_comment": "Referentiel de competences propose a la saisie. Fichier VERSIONNE et non table : editer la liste ne doit pas demander de migration, et l'historique git dit qui a ajoute quoi. Les valeurs reellement retenues vivent dans User.skills — un technicien peut porter une competence absente d'ici sans que rien ne casse.",
+  "skills": [
+    "electrique", "electronique", "mecanique", "hydraulique", "pneumatique",
+    "automatisme", "robotique", "sertissage", "denudage", "coupe",
+    "soudure", "usinage", "convoyage", "vision industrielle", "capteurs",
+    "variateur", "moteur", "roulement", "courroie", "lubrification",
+    "calibration", "maintenance preventive", "diagnostic panne", "changement outil",
+    "reglage applicateur", "nettoyage", "securite machine", "consignation"
+  ]
+}

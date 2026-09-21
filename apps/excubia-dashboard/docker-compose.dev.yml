@@ -1,0 +1,42 @@
+# ============================================================================
+# excubia-dashboard — DEV variant (manual run)
+#
+# Difference vs docker-compose.yml (which builds nginx + serves a static dist):
+#   frontend → a plain node:20 box that stays IDLE (`sleep infinity`). Your host
+#   source is bind-mounted at /app; you run the Vite dev server yourself:
+#
+#   docker compose -f docker-compose.dev.yml up -d
+#   docker exec -it excubia-frontend bash
+#     npm install                 # first time only
+#     npm run dev -- --host       # Vite dev server on :5173 (‑‑host = reachable from your browser)
+#
+#   Open http://localhost:5173   → Ctrl+C in the exec shell to stop the dev server.
+#
+# The browser (on your host) calls the API at VITE_API_URL (localhost:3001), so
+# the backend just needs to be up on the host — no cross-container wiring needed.
+# node_modules is a NAMED volume so the container's deps don't clobber ./node_modules.
+# ============================================================================
+
+services:
+  frontend:
+    image: node:20
+    container_name: excubia-frontend
+    working_dir: /app
+    command: sleep infinity          # container stays up; Vite does NOT start
+    environment:
+      VITE_API_URL: ${VITE_API_URL:-http://localhost:3001}
+    volumes:
+      - ./:/app                       # your live host source (hot reload)
+      - frontend_node_modules:/app/node_modules
+    ports:
+      - "${FRONTEND_DEV_PORT:-5173}:5173"
+    networks:
+      - excubia-network
+
+volumes:
+  frontend_node_modules:
+
+networks:
+  excubia-network:
+    external: true
+    name: excubia-network

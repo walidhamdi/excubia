@@ -1,15 +1,16 @@
 import React from 'react'
-import { View, Text, ScrollView, TouchableOpacity, StatusBar } from 'react-native'
+import { View, Text, ScrollView, TouchableOpacity, StatusBar, Alert } from 'react-native'
 import { API } from '../../config'
 import { C, priorityColor, statusColor } from '../constants/colors'
 import { s } from '../styles'
 import { getSleepState, fmtSleepRemaining } from '../utils/sleepState'
+import { fetchTicket } from '../services/ticketsService'
 import type { Machine, Ticket, User } from '../types/domain'
 import type { ScreenName } from '../navigation/screens'
 
 export function TicketsListScreen({
   user, connected, myTickets, openCount, inProgressCount, token,
-  loadTickets, setSelectedTicket, setScreen, onLogout,
+  loadTickets, setSelectedTicket, setScreen, onLogout, pendingValidations = 0,
 }: {
   user: User | null
   connected: boolean
@@ -21,6 +22,8 @@ export function TicketsListScreen({
   setSelectedTicket: React.Dispatch<React.SetStateAction<Ticket | null>>
   setScreen: React.Dispatch<React.SetStateAction<ScreenName>>
   onLogout: () => void
+  /** Nombre de questions en attente — la pastille du bouton « À valider ». */
+  pendingValidations?: number
 }) {
     return (
       <View style={s.container}>
@@ -38,6 +41,32 @@ export function TicketsListScreen({
             </TouchableOpacity>
           </View>
         </View>
+
+        {/* Entree vers la file « A valider ».
+            Placee AVANT les statistiques et non dans un menu : une question
+            sans reponse perd sa valeur en quelques heures, elle doit se voir
+            des l'ouverture. Masquee quand il n'y a rien — un bouton toujours
+            present finit par ne plus etre lu. */}
+        {pendingValidations > 0 && (
+          <TouchableOpacity
+            onPress={() => setScreen('validation')}
+            style={{
+              flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+              marginHorizontal: 16, marginTop: 16, padding: 14, borderRadius: 12,
+              backgroundColor: `${C.am}1e`, borderWidth: 1, borderColor: `${C.am}77`,
+            }}
+          >
+            <View>
+              <Text style={{ color: C.am, fontSize: 15, fontWeight: '700' }}>
+                ✋ {pendingValidations} question{pendingValidations > 1 ? 's' : ''} en attente
+              </Text>
+              <Text style={{ color: C.td, fontSize: 11, marginTop: 2 }}>
+                Votre avis sur vos machines — 2 secondes
+              </Text>
+            </View>
+            <Text style={{ color: C.am, fontSize: 20 }}>›</Text>
+          </TouchableOpacity>
+        )}
 
         {/* Stats */}
         <View style={{ flexDirection: 'row', gap: 10, padding: 16 }}>
@@ -105,10 +134,20 @@ export function TicketsListScreen({
             const sleepBorderColor = sleepState === 'overdue' ? C.rd : sleepState === 'sleeping' ? C.am : (statusColor[t.status] || C.td)
             return (
             <TouchableOpacity key={t.id} onPress={async () => {
+              // Le detail complet porte le CONTEXTE DE DETECTION, que la liste
+              // n'a pas. Sur echec on ouvre quand meme — un technicien devant
+              // une machine reparee doit pouvoir rendre compte — mais on le DIT,
+              // et le ticket de repli garde `detection` a `undefined`, ce que le
+              // formulaire distingue d'une absence confirmee de fenetre.
               try {
-                const fresh = await fetch(`${API}/tickets/${t.id}`, { headers: { Authorization: `Bearer ${token}` }}).then(r => r.json())
-                setSelectedTicket(fresh)
-              } catch { setSelectedTicket(t) }
+                setSelectedTicket(await fetchTicket(t.id, token))
+              } catch (e) {
+                setSelectedTicket(t)
+                Alert.alert(
+                  'Contexte de detection indisponible',
+                  `${(e as Error).message}\n\nVous pouvez cloturer, mais sans voir ce que le capteur a mesure.`,
+                )
+              }
               setScreen('ticket-detail')
             }}
               style={[s.ticketCard, { borderLeftColor: sleepBorderColor, borderLeftWidth: sleepState !== 'none' ? 4 : 3 }]}>

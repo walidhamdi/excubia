@@ -1,5 +1,5 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { PrismaService } from '../prisma/prisma.service';
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import { TENANT_PRISMA, type TenantPrisma } from '../prisma/tenant-prisma';
 
 /**
  * Owns downtime detection: for an open ticket, check how long the machine has
@@ -14,7 +14,7 @@ import { PrismaService } from '../prisma/prisma.service';
 export class DowntimeAlertsService {
   private readonly logger = new Logger(DowntimeAlertsService.name);
 
-  constructor(private prisma: PrismaService) {}
+  constructor(@Inject(TENANT_PRISMA) private prisma: TenantPrisma) {}
 
   async checkDowntime(ticketId: string) {
     const ticket = await this.prisma.repairOrder.findUnique({

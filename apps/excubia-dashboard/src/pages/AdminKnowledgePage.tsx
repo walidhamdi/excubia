@@ -9,12 +9,19 @@ import { Input } from '../components/ui/Input'
 import { Modal } from '../components/ui/Modal'
 import { SectionHeader } from '../components/ui/SectionHeader'
 import { Select } from '../components/ui/Select'
-import { api } from '../services/apiClient'
+import { api, withCompany } from '../services/apiClient'
 import { useConfirmPassword } from '../contexts/PasswordConfirmContext'
 import { KnowledgeDetailView } from '../components/KnowledgeDetailView'
 import type { KnowledgeEntry } from '../types/domain'
 
-export function AdminKnowledgePage() {
+/**
+ * Base de connaissances — une par société.
+ *
+ * Les fiches étaient partagées : une fiche sans société était visible par
+ * toutes les usines. Elles appartiennent désormais à une société, et cette
+ * page suit le sélecteur comme les autres écrans.
+ */
+export function AdminKnowledgePage({ selectedCompanyId }: { selectedCompanyId: string }) {
   const [entries, setEntries] = useState<KnowledgeEntry[]>([])
   const [filterBrand, setFilterBrand] = useState('')
   const [filterCode, setFilterCode] = useState('')
@@ -22,37 +29,15 @@ export function AdminKnowledgePage() {
   const [selectedKb, setSelectedKb] = useState<KnowledgeEntry | null>(null)
   const [detailData, setDetailData] = useState<any>(null)
   const [form, setForm] = useState({ errorCode: '', machineType: '', brand: '', title: '', symptoms: '', causes: '', solutions: '', avgRepairTime: '', partsNeeded: '' })
-  const [pwdConfirm, setPwdConfirm] = useState<{ open: boolean; action: null | (() => Promise<void>); title: string; message: string }>({ open: false, action: null, title: '', message: '' })
+  const { askPassword } = useConfirmPassword()
 
-  const verifyPassword = async (password: string): Promise<boolean> => {
-    try {
-      const token = localStorage.getItem('excubia_token')
-      const r = await fetch(`${API}/auth/verify-password`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-        body: JSON.stringify({ password }),
-      })
-      const d = await r.json()
-      return d.valid === true
-    } catch { return false }
-  }
-
-  const askPassword = (title: string, message: string, action: () => Promise<void>) => {
-    setPwdConfirm({ open: true, title, message, action })
-  }
-
-  const onPasswordOk = async (password: string): Promise<boolean> => {
-    const valid = await verifyPassword(password)
-    if (valid && pwdConfirm.action) {
-      await pwdConfirm.action()
-    }
-    return valid
-  }
-  useEffect(() => { loadKnowledge() }, [])
+  // Recharge au changement de société : sinon l'écran garderait les fiches
+  // du client précédent.
+  useEffect(() => { loadKnowledge() }, [selectedCompanyId])
 
   const loadKnowledge = async () => {
     try {
-      const d = await api.get('/knowledge')
+      const d = await api.get(withCompany('/knowledge', selectedCompanyId))
       setEntries(d)
     } catch {}
   }
@@ -231,14 +216,7 @@ export function AdminKnowledgePage() {
         </div>
       </Modal>
       
-      {/* Modal confirmation password */}
-      <PasswordConfirmModal
-        open={pwdConfirm.open}
-        title={pwdConfirm.title}
-        message={pwdConfirm.message}
-        onClose={() => setPwdConfirm({ open: false, action: null, title: '', message: '' })}
-        onConfirm={onPasswordOk}
-      />
+      {/* Password confirm modal is mounted globally by PasswordConfirmProvider in main.tsx */}
 
       {/* Modal Détail fiche */}
       {selectedKb && (

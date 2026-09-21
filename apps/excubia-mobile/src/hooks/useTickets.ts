@@ -1,9 +1,11 @@
 import { useCallback, useMemo, useState } from 'react'
 import { Alert } from 'react-native'
 import * as ImagePicker from 'expo-image-picker'
-import { fetchTickets, assignAndStartTicket, resolveTicket } from '../services/ticketsService'
+import { fetchTickets, fetchTicket, acceptTicket, resolveTicket } from '../services/ticketsService'
 import { uploadPhoto, uploadAudio } from '../services/uploadService'
-import { INITIAL_REPORT_FORM, type ReportFormState } from '../types/reportForm.types'
+import {
+  INITIAL_INTERVENTION_FORM, isInterventionComplete, type InterventionFormState,
+} from '../types/reportForm.types'
 import type { Ticket, User } from '../types/domain'
 
 /**
@@ -17,7 +19,7 @@ import type { Ticket, User } from '../types/domain'
 export function useTickets(token: string, user: User | null) {
   const [tickets, setTickets] = useState<Ticket[]>([])
   const [selectedTicket, setSelectedTicket] = useState<Ticket | null>(null)
-  const [reportForm, setReportForm] = useState<ReportFormState>(INITIAL_REPORT_FORM)
+  const [reportForm, setReportForm] = useState<InterventionFormState>(INITIAL_INTERVENTION_FORM)
 
   const loadTickets = useCallback(async (overrideToken?: string) => {
     try {
@@ -26,18 +28,36 @@ export function useTickets(token: string, user: User | null) {
     } catch (e) { console.error(e) }
   }, [token])
 
+  /**
+   * Un refus n'est PAS un échec technique à taire : c'est l'information la plus
+   * utile du moment. « Karim a déjà pris cette intervention » évite un
+   * déplacement. On rafraîchit donc la liste dans les deux cas — le ticket a
+   * bel et bien changé, simplement pas en notre faveur.
+   */
   const takeCharge = useCallback(async (ticketId: string) => {
     if (!user) return
-    await assignAndStartTicket(ticketId, user.id, token)
-    const updatedTickets = await fetchTickets(token)
-    setTickets(updatedTickets)
-    const updated = updatedTickets.find((t: Ticket) => t.id === ticketId)
-    if (updated) setSelectedTicket(updated)
-    Alert.alert('✅', 'Vous avez pris en charge ce ticket')
+    let message = 'Vous avez pris en charge ce ticket'
+    let titre = '✅'
+    try {
+      // La réponse d'`accept` est le ticket COMPLET, contexte de détection
+      // inclus. La liste, elle, ne le porte pas : s'en servir pour rafraîchir
+      // `selectedTicket` effaçait le contexte que l'écran venait d'afficher.
+      setSelectedTicket(await acceptTicket(ticketId, token))
+    } catch (e) {
+      titre = 'Déjà pris en charge'
+      message = (e as Error).message
+      // Refus : on relit le détail pour montrer l'état réel, avec son contexte.
+      try { setSelectedTicket(await fetchTicket(ticketId, token)) } catch { /* rien de mieux à faire */ }
+    }
+    setTickets(await fetchTickets(token))
+    Alert.alert(titre, message)
   }, [token, user])
 
   const submitReport = useCallback(async (onDone: () => void) => {
-    if (!selectedTicket || !reportForm.action) return
+    // Le garde-fou vit dans le TYPE, pas dans l'écran : le bouton est déjà
+    // désactivé, mais un double-tap ou un rendu concurrent ne doit pas envoyer
+    // un formulaire incomplet.
+    if (!selectedTicket || !isInterventionComplete(reportForm)) return
 
     let photoUrl = ''
     let audioUrl = ''
@@ -51,18 +71,17 @@ export function useTickets(token: string, user: User | null) {
       audioUrl = await uploadAudio(audioUri, `ticket-${selectedTicket.id}-audio.m4a`, token)
     }
 
-    const report = `${reportForm.action}${reportForm.report ? ' — ' + reportForm.report : ''}`
-
+    // Un rapport perdu, c'est une intervention faite deux fois — et une
+    // étiquette d'apprentissage qui n'existera jamais. On ne vide donc le
+    // formulaire QUE si le serveur a confirmé.
     try {
-      await resolveTicket(
-        selectedTicket.id,
-        { report, photoUrl, audioUrl, reportForm, feedbackBy: user?.id || null },
-        token,
-      )
-      console.log('Ticket resolved with:', { report, photoUrl, audioUrl })
-    } catch (e) { console.log('Resolve error:', e) }
+      await resolveTicket(selectedTicket.id, { photoUrl, audioUrl, form: reportForm }, token)
+    } catch (e) {
+      Alert.alert('Rapport non enregistré', `${(e as Error).message}\n\nVotre saisie est conservée : réessayez.`)
+      return
+    }
 
-    setReportForm(INITIAL_REPORT_FORM)
+    setReportForm(INITIAL_INTERVENTION_FORM)
     setSelectedTicket(null)
     onDone()
     loadTickets()
@@ -108,7 +127,7 @@ export function useTickets(token: string, user: User | null) {
   const reset = useCallback(() => {
     setTickets([])
     setSelectedTicket(null)
-    setReportForm(INITIAL_REPORT_FORM)
+    setReportForm(INITIAL_INTERVENTION_FORM)
   }, [])
 
   return {

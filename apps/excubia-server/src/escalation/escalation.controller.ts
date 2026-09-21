@@ -1,93 +1,144 @@
 import { Controller, Get, Post, Put, Delete, Param, Body, Query } from '@nestjs/common';
-import { EscalationService } from './escalation.service';
+import { EscalationService, type RuleInput, type RuleLevelInput } from './escalation.service';
+import { CurrentUser } from '../auth/current-user.decorator';
+import type { AuthUser } from '../auth/auth-user';
+import { ValidatedBody } from '../common/validation.pipe';
+import { addLevelSchema, createRuleSchema, plannedStopSchema, reinforcementSchema, respondReinforcementSchema, updateLevelSchema, updateRuleSchema, verifyResolutionSchema } from '../common/schemas';
+import { RequirePermission } from '../rbac/permissions.guard';
+import { EscalationCoverageService } from './escalation-coverage.service';
 
 @Controller('escalation')
 export class EscalationController {
-  constructor(private readonly escalationService: EscalationService) {}
+  constructor(
+    private readonly escalationService: EscalationService,
+    private readonly coverageService: EscalationCoverageService,
+  ) {}
 
   // --- Règles ---
+  @RequirePermission('escalation:manage')
   @Post('rules')
-  createRule(@Body() data: any) {
-    return this.escalationService.createRule(data);
+  createRule(
+    @ValidatedBody(createRuleSchema) data: RuleInput & { name: string; companyId?: string; levels?: RuleLevelInput[] },
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.escalationService.createRule(data, user);
   }
 
+  /**
+   * Couverture d'escalade du parc — quelles machines n'ont pas de politique.
+   *
+   * Alimente l'encart des Reglages. Existe parce qu'une machine sans regle
+   * cessera bientot de produire des ordres, donc des etiquettes, sans que rien
+   * ne le dise.
+   */
+  @RequirePermission('escalation:read')
+  @Get('coverage')
+  coverage(@CurrentUser() user: AuthUser, @Query('companyId') companyId?: string) {
+    return this.coverageService.report(user, companyId);
+  }
+
+  @RequirePermission('escalation:read')
   @Get('rules')
-  getRules() {
-    return this.escalationService.getRules();
+  getRules(@CurrentUser() user: AuthUser, @Query('companyId') companyId?: string) {
+    return this.escalationService.getRules(user, companyId);
   }
 
   // --- Niveaux ---
+  @RequirePermission('escalation:manage')
   @Post('levels')
-  addLevel(@Body() data: any) {
+  addLevel(@ValidatedBody(addLevelSchema) data: any) {
     return this.escalationService.addLevel(data);
   }
 
   // --- Déclencher escalade ---
+  @RequirePermission('escalation:trigger')
   @Post('trigger/:ticketId/:level')
   trigger(@Param('ticketId') ticketId: string, @Param('level') level: string) {
     return this.escalationService.triggerEscalation(ticketId, parseInt(level));
   }
 
   // --- Downtime ---
+  @RequirePermission('escalation:read')
   @Get('downtime/:ticketId')
   checkDowntime(@Param('ticketId') ticketId: string) {
     return this.escalationService.checkDowntime(ticketId);
   }
 
   // --- Renfort ---
+  @RequirePermission('reinforcement:request')
   @Post('reinforcement')
-  requestReinforcement(@Body() data: any) {
+  requestReinforcement(@ValidatedBody(reinforcementSchema) data: any) {
     return this.escalationService.requestReinforcement(data);
   }
 
+  @RequirePermission('reinforcement:respond')
   @Put('reinforcement/:id/respond')
-  respondReinforcement(@Param('id') id: string, @Body() data: { accept: boolean }) {
+  respondReinforcement(@Param('id') id: string, @ValidatedBody(respondReinforcementSchema) data: { accept: boolean }) {
     return this.escalationService.respondReinforcement(id, data.accept);
   }
 
+  @RequirePermission('escalation:read')
   @Get('reinforcement/ticket/:ticketId')
   getReinforcementsByTicket(@Param('ticketId') ticketId: string) {
     return this.escalationService.getReinforcementsByTicket(ticketId);
   }
 
   // --- Vérification post-résolution ---
+  @RequirePermission('ticket:verify')
   @Post('verify/:ticketId')
-  verify(@Param('ticketId') ticketId: string, @Body() data: any) {
+  verify(@Param('ticketId') ticketId: string, @ValidatedBody(verifyResolutionSchema) data: any) {
     return this.escalationService.verifyResolution(ticketId, data);
   }
 
   // --- Arrêts planifiés ---
+  // `createdBy` vient du JETON, pas du corps. Sans cela cette route ne pouvait
+  // JAMAIS reussir : Prisma exige `createdBy`, le schema Joi ne le declare pas,
+  // et `unknown(false)` interdit a l'appelant de le fournir. Un 500 a chaque
+  // appel, depuis toujours. L'autre chemin de creation
+  // (`POST /machines/:id/planned-stops`) fonctionnait parce qu'il le posait
+  // deja lui-meme.
+  @RequirePermission('plannedstop:create')
   @Post('planned-stops')
-  createPlannedStop(@Body() data: any) {
-    return this.escalationService.createPlannedStop(data);
+  createPlannedStop(
+    @ValidatedBody(plannedStopSchema) data: any,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.escalationService.createPlannedStop({ ...data, createdBy: user.id });
   }
 
+  @RequirePermission('plannedstop:read')
   @Get('planned-stops')
   getPlannedStops(@Query('machineId') machineId?: string) {
     return this.escalationService.getPlannedStops(machineId);
   }
+  @RequirePermission('plannedstop:delete')
   @Delete('planned-stops/:id')
   deletePlannedStop(@Param('id') id: string) {
     return this.escalationService.deletePlannedStop(id);
   }
+  @RequirePermission('escalation:manage')
   @Put('rules/:id')
-  updateRule(@Param('id') id: string, @Body() data: any) {
+  updateRule(@Param('id') id: string, @ValidatedBody(updateRuleSchema) data: RuleInput & { levels?: RuleLevelInput[] }) {
     return this.escalationService.updateRule(id, data);
   }
+  @RequirePermission('escalation:manage')
   @Delete('rules/:id')
   deleteRule(@Param('id') id: string) {
     return this.escalationService.deleteRule(id);
   }
+  @RequirePermission('escalation:manage')
   @Put('levels/:id')
-  updateLevel(@Param('id') id: string, @Body() data: any) {
+  updateLevel(@Param('id') id: string, @ValidatedBody(updateLevelSchema) data: any) {
     return this.escalationService.updateLevel(id, data);
   }
+  @RequirePermission('escalation:manage')
   @Delete('levels/:id')
   deleteLevel(@Param('id') id: string) {
     return this.escalationService.deleteLevel(id);
   }
 
   // --- Historique ---
+  @RequirePermission('escalation:read')
   @Get('history/:ticketId')
   getHistory(@Param('ticketId') ticketId: string) {
     return this.escalationService.getEscalationHistory(ticketId);

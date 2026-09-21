@@ -1,0 +1,14 @@
+# Frontend host-build variant — dist/ is pre-built on the host and copied
+# into the nginx image, so we DO NOT exclude it. We still skip node_modules
+# because nginx doesn't need it (only the compiled output).
+
+node_modules
+.env
+.env.*
+!.env.example
+*.log
+.git
+.gitignore
+.vscode
+.idea
+.turbo

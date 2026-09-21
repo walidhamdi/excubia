@@ -1,24 +1,29 @@
-# Server-context infrastructure for the Excubia NestJS backend.
+# ============================================================================
+# excubia-server — backend + all infra it depends on
 #
-# Owns the four stateful services the backend depends on directly:
-#   - db       (Postgres / TimescaleDB)   — Prisma target
-#   - redis    (Redis)                    — cache / session store
-#   - minio    (S3-compatible storage)    — file uploads (reports, audio)
-#   - grafana  (observability dashboard)  — backend metrics target
+# Self-contained: `docker compose up -d` in this folder gives you the API
+# reachable at http://localhost:3001 with every backing service it needs.
 #
-# MQTT is intentionally NOT in this file — it travels with the edge, since
-# every Jetson runs its own broker. See apps/excubia-edge/docker-compose.yml.
+# Services:
+#   postgres   — TimescaleDB (Prisma target)
+#   mosquitto  — MQTT broker (edge publishes here, backend subscribes)
+#   minio      — S3 storage (reports, audio, images)
+#   backend    — NestJS API (built from ./Dockerfile)
 #
-# Bring up:
-#   cd apps/excubia-server && docker compose up -d
+# NOT included:
+#   redis      — declared in package.json (bullmq) but zero code imports it
+#                (audit BV-9). Would be dead infra.
+#   grafana    — same category as redis — no data source ever wired.
 #
-# Env values are read from apps/excubia-server/.env. Defaults match the
-# DATABASE_URL / MINIO_* values in apps/excubia-server/.env.example.
+# Frontend and edge each have their OWN compose in their own folders. They
+# reach this stack over the host (localhost) because they run in separate
+# compose networks.
+# ============================================================================
 
 services:
-  db:
+  postgres:
     image: timescale/timescaledb:latest-pg16
-    container_name: excubia-db
+    container_name: excubia-postgres
     restart: always
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-excubia}
@@ -27,42 +32,124 @@ services:
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
     volumes:
-      - excubia_db:/var/lib/postgresql/data
+      - excubia_postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-excubia} -d ${POSTGRES_DB:-excubia}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks:
+      - excubia-network
 
-  redis:
-    image: redis:7-alpine
-    container_name: excubia-redis
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: excubia-mosquitto
     restart: always
     ports:
-      - "${REDIS_PORT:-6379}:6379"
+      - "${MOSQUITTO_PORT:-1883}:1883"
+      - "${MOSQUITTO_WS_PORT:-9001}:9001"
     volumes:
-      - excubia_redis:/data
+      - ./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - excubia_mosquitto:/mosquitto/data
+    networks:
+      - excubia-network
 
   minio:
     image: minio/minio
     container_name: excubia-minio
     restart: always
     environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-${MINIO_ACCESS_KEY:-excubia}}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-${MINIO_SECRET_KEY:-excubia2026}}
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-excubia}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-excubia2026}
     ports:
-      - "${MINIO_PORT:-9000}:9000"
-      - "${MINIO_CONSOLE_PORT:-9090}:9090"
-    command: server /data --console-address ":9090"
+      # 9000 → S3 API (browsers need this to render uploaded images)
+      # 9001 → MinIO admin console
+      - "${MINIO_API_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+    command: server /data --console-address ":9001"
     volumes:
       - excubia_minio:/data
+    networks:
+      - excubia-network
 
-  grafana:
-    image: grafana/grafana
-    container_name: excubia-grafana
-    restart: always
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      # `network: host` tells docker to use the host's network stack during
+      # build instead of the docker bridge. Fixes npm/pip fetch timeouts on
+      # laptops where the bridge MTU is smaller than the host's WiFi MTU.
+      network: host
+    image: excubia-backend:latest
+    container_name: excubia-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mosquitto:
+        condition: service_started
+      minio:
+        condition: service_started
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      LOG_LEVEL: log
+      # Service names — Docker's built-in DNS resolves them on this compose network.
+      DATABASE_URL: postgresql://${POSTGRES_USER:-excubia}:${POSTGRES_PASSWORD:-excubia2026}@postgres:5432/${POSTGRES_DB:-excubia}
+      MQTT_BROKER_URL: mqtt://mosquitto:1883
+      # ---- Scoring ML ----------------------------------------------------
+      # Le sidecar a son PROPRE compose (apps/excubia-ml/docker-compose.yml),
+      # comme le frontend et l'edge. Volontairement absent de `depends_on` :
+      # `depends_on` ne traverse pas les fichiers compose, et surtout le
+      # backend doit tolerer son absence — une fonctionnalite ML degradee ne
+      # doit jamais devenir un backend qui refuse de demarrer.
+      ML_SCORING_ENABLED: ${ML_SCORING_ENABLED:-false}
+      ML_SIDECAR_URL: ${ML_SIDECAR_URL:-http://excubia-ml:8000}
+      ML_SIDECAR_TIMEOUT_MS: ${ML_SIDECAR_TIMEOUT_MS:-2000}
+      MINIO_ENDPOINT: minio
+      MINIO_PORT: 9000
+      MINIO_USE_SSL: "false"
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-excubia}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-excubia2026}
+      # MINIO_PUBLIC_URL is what browsers actually fetch — must be a host-reachable URL.
+      MINIO_PUBLIC_URL: http://localhost:9000
+      MINIO_BUCKET: excubia
+      JWT_SECRET: ${JWT_SECRET}
+      # Duree de vie de l'ACCESS token. Secondes ou minutes UNIQUEMENT — le
+      # serveur refuse de demarrer sur une valeur en heures ou en jours, parce
+      # qu'un access token n'est pas revocable : sa duree EST la fenetre
+      # pendant laquelle un jeton vole reste utilisable.
+      JWT_ACCESS_EXPIRES_IN: ${JWT_ACCESS_EXPIRES_IN:-15m}
+      # Le refresh, lui, est stocke hache, revocable, et sa reutilisation est
+      # detectee : 7 jours sans risque equivalent.
+      JWT_REFRESH_EXPIRES_IN: ${JWT_REFRESH_EXPIRES_IN:-7d}
+      JWT_ISSUER: ${JWT_ISSUER:-excubia}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:-excubia-api}
+      # CORS_ORIGINS est OBLIGATOIRE ici : ce service tourne en
+      # `NODE_ENV=production`, et le serveur REFUSE DE DEMARRER si la liste est
+      # vide en production — sans quoi l'API repondrait `Allow-Origin: *` et
+      # toute page ouverte dans le navigateur d'un utilisateur connecte
+      # pourrait l'appeler et LIRE la reponse.
+      #
+      # Le defaut couvre le dashboard servi par le compose frontend (nginx
+      # :8088) et le serveur de developpement Vite. A remplacer par le vrai
+      # domaine en deploiement.
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8088,http://localhost:5173,http://localhost:8081,http://localhost:19006}
+      WAKE_CRON_ENABLED: ${WAKE_CRON_ENABLED:-false}
     ports:
-      - "${GRAFANA_PORT:-3000}:3000"
-    volumes:
-      - excubia_grafana:/var/lib/grafana
+      - "${BACKEND_PORT:-3001}:3001"
+    networks:
+      - excubia-network
 
 volumes:
-  excubia_db:
-  excubia_redis:
+  excubia_postgres:
+  excubia_mosquitto:
   excubia_minio:
-  excubia_grafana:
+
+networks:
+  # Declared external — it's created ONCE (see README below) and shared by
+  # the frontend and edge composes too. Same network = service-name DNS
+  # works across compose files: the edge can say `MQTT_HOST=mosquitto`.
+  excubia-network:
+    external: true
+    name: excubia-network

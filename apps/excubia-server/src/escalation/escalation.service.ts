@@ -1,8 +1,12 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { PrismaService } from '../prisma/prisma.service';
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import { TENANT_PRISMA, type TenantPrisma } from '../prisma/tenant-prisma';
+import { resolveTargetCompany } from '../auth/company-scope';
+import { companyIdScope } from '../auth/company-read-scope';
+import type { AuthUser } from '../auth/auth-user';
 import { ReinforcementService } from './reinforcement.service';
 import { DowntimeAlertsService } from './downtime-alerts.service';
 import { PlannedStopsService } from './planned-stops.service';
+import { EscalationDeliveryService } from './escalation-delivery.service';
 
 /**
  * Façade exposing the escalation public surface used by EscalationController
@@ -16,35 +20,152 @@ import { PlannedStopsService } from './planned-stops.service';
  * EscalationCronService (sibling); MqttGatewayService still imports
  * EscalationService and uses triggerEscalation / isPlannedStop unchanged.
  */
+/** Un niveau tel que le formulaire l'envoie. `id` absent = niveau a creer. */
+export interface RuleLevelInput {
+  id?: string;
+  name: string;
+  level: number;
+  delayMinutes: number;
+  channels: string[];
+  userIds: string[];
+}
+
+/** Champs d'une regle qu'un client a le droit de definir. */
+export interface RuleInput {
+  name?: string;
+  /** Machine ciblee. Null = regle par criteres (le fonctionnement historique). */
+  machineId?: string | null;
+  zone?: string | null;
+  brand?: string | null;
+  machineType?: string | null;
+  priority?: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+  isDefault?: boolean;
+  isActive?: boolean;
+}
+
+/**
+ * Ne retient que les champs autorises.
+ *
+ * Liste BLANCHE et non liste noire : avec une liste noire, tout champ ajoute
+ * au modele demain serait acceptable par defaut — y compris `companyId` si on
+ * l'oubliait.
+ */
+const pickRuleFields = (data: RuleInput) => ({
+  ...(data.name !== undefined ? { name: data.name.trim() } : {}),
+  ...(data.machineId !== undefined ? { machineId: data.machineId || null } : {}),
+  ...(data.zone !== undefined ? { zone: data.zone || null } : {}),
+  ...(data.brand !== undefined ? { brand: data.brand || null } : {}),
+  ...(data.machineType !== undefined ? { machineType: data.machineType || null } : {}),
+  ...(data.priority !== undefined ? { priority: data.priority } : {}),
+  ...(data.isDefault !== undefined ? { isDefault: data.isDefault } : {}),
+  ...(data.isActive !== undefined ? { isActive: data.isActive } : {}),
+});
+
+
 @Injectable()
 export class EscalationService {
   private readonly logger = new Logger(EscalationService.name);
 
   constructor(
-    private prisma: PrismaService,
+    @Inject(TENANT_PRISMA) private prisma: TenantPrisma,
     private reinforcement: ReinforcementService,
     private downtimeAlerts: DowntimeAlertsService,
     private plannedStops: PlannedStopsService,
+    private delivery: EscalationDeliveryService,
   ) {}
 
   // ============================================
   // RÈGLES D'ESCALADE (configurées par l'admin)
   // ============================================
 
-  async createRule(data: {
-    name: string;
-    zone?: string;
-    machineType?: string;
-    brand?: string;
-    priority?: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
-    isDefault?: boolean;
-  }) {
-    return this.prisma.escalationRule.create({ data });
+  /**
+   * `companyId` est marque par TenantPrisma pour un CLIENT_ADMIN ; le cast le
+   * rend acceptable au typage sans permettre a l'appelant de le fournir.
+   */
+  /**
+   * Cree une regle dans une societe.
+   *
+   * La societe cible passe par `resolveTargetCompany`, le meme helper que les
+   * machines, les zones et le personnel : un SUPER_ADMIN doit la DESIGNER (il
+   * n'en possede aucune, l'extension tenant n'a donc rien a apposer), et tout
+   * autre role est epingle a la sienne — nommer celle du voisin renvoie 403
+   * plutot que d'etre silencieusement corrige.
+   */
+  async createRule(
+    data: RuleInput & { name: string; companyId?: string; levels?: RuleLevelInput[] },
+    user: AuthUser,
+  ) {
+    const companyId = resolveTargetCompany(user, data.companyId);
+
+    // Regle ET niveaux en UNE transaction. Les creer en deux appels laissait
+    // une regle sans destinataire des que le second echouait — c'est-a-dire
+    // une regle qui ne previent personne, l'exact contraire de son objet.
+    return this.prisma.$transaction(async (tx) => {
+      const rule = await tx.escalationRule.create({
+        data: { ...pickRuleFields(data), name: data.name.trim(), companyId } as never,
+      });
+      for (const level of data.levels ?? []) {
+        await this.writeLevel(tx, rule.id, level);
+      }
+      return tx.escalationRule.findUnique({
+        where: { id: rule.id },
+              // Ordre du rang, puis de creation : deux niveaux au MEME rang existent
+      // dans les donnees heritees de l'ancien ecran, et un tri sur le seul
+      // rang les rendrait interchangeables d'un chargement a l'autre.
+      include: {
+        levels: {
+          include: { users: true },
+          orderBy: [{ level: 'asc' }, { createdAt: 'asc' }],
+        },
+      },
+      });
+    });
   }
 
-  async getRules() {
+  /**
+   * Ecrit un niveau et ses destinataires. Cree ou met a jour selon `id`.
+   *
+   * Les destinataires sont remplaces en bloc : ce sont de simples lignes de
+   * jointure, les diffuser une a une n'apporterait rien et laisserait des
+   * etats intermediaires visibles.
+   */
+  private async writeLevel(tx: any, ruleId: string, input: RuleLevelInput) {
+    const payload = {
+      name: input.name.trim(),
+      level: input.level,
+      delayMinutes: input.delayMinutes,
+      channels: input.channels ?? [],
+    };
+
+    const level = input.id
+      ? await tx.escalationLevel.update({ where: { id: input.id }, data: payload })
+      : await tx.escalationLevel.create({ data: { ...payload, ruleId } });
+
+    if (input.id) {
+      await tx.escalationLevelUser.deleteMany({ where: { levelId: level.id } });
+    }
+    for (const userId of input.userIds ?? []) {
+      await tx.escalationLevelUser.create({ data: { levelId: level.id, userId } });
+    }
+    return level;
+  }
+
+  /**
+   * Regles d'escalade de la societe. Elles portent un `companyId` en propre :
+   * le filtre est direct, contrairement aux evenements et aux ordres.
+   */
+  async getRules(user?: AuthUser, companyId?: string) {
     return this.prisma.escalationRule.findMany({
-      include: { levels: { include: { users: true }, orderBy: { level: 'asc' } } },
+      where: companyIdScope(user, companyId),
+            // Ordre du rang, puis de creation : deux niveaux au MEME rang existent
+      // dans les donnees heritees de l'ancien ecran, et un tri sur le seul
+      // rang les rendrait interchangeables d'un chargement a l'autre.
+      include: {
+        levels: {
+          include: { users: true },
+          orderBy: [{ level: 'asc' }, { createdAt: 'asc' }],
+        },
+      },
     });
   }
 
@@ -92,51 +213,76 @@ export class EscalationService {
 
     const include = { levels: { include: { users: true }, orderBy: { level: 'asc' as const } } };
 
+    /**
+     * Le matching se fait par EGALITE DE LIBELLE (zone, marque, type). Sans
+     * borne de societe, deux usines ayant chacune une « Zone A » partagent
+     * leurs regles, et la regle `isDefault` de l'une s'applique a toutes.
+     *
+     * La contrainte est ecrite ici EXPLICITEMENT et non laissee a l'extension
+     * tenant : cette methode est aussi appelee depuis le gateway MQTT, qui
+     * tourne hors contexte de requete — l'extension y serait inerte.
+     */
+    const scope = { isActive: true, companyId: machine.companyId };
+
+    // 0. LA MACHINE elle-meme — plus specifique que n'importe quel critere.
+    //
+    // Une regle qui NOMME la machine ne peut pas etre un hasard : elle a ete
+    // ecrite pour elle. Elle passe donc avant toute correspondance par zone ou
+    // par marque, qui sont des approximations utiles mais des approximations.
+    //
+    // Les regles historiques ont `machineId = NULL` et ne matchent jamais ici :
+    // la chaine ci-dessous se comporte exactement comme avant pour elles.
+    const byMachine = await this.prisma.escalationRule.findFirst({
+      where: { ...scope, machineId: machine.id },
+      include,
+    });
+    if (byMachine) return byMachine;
+
     // 1. Le plus spécifique : zone + brand + machineType
     let rule = await this.prisma.escalationRule.findFirst({
-      where: { isActive: true, zone: machine.zone, brand: machine.brand, machineType: machine.type },
+      where: { ...scope, zone: machine.zone, brand: machine.brand, machineType: machine.type, machineId: null },
       include,
     });
     if (rule) return rule;
 
     // 2. Zone + brand
     rule = await this.prisma.escalationRule.findFirst({
-      where: { isActive: true, zone: machine.zone, brand: machine.brand, machineType: null },
+      where: { ...scope, zone: machine.zone, brand: machine.brand, machineType: null, machineId: null },
       include,
     });
     if (rule) return rule;
 
     // 3. Zone + type
     rule = await this.prisma.escalationRule.findFirst({
-      where: { isActive: true, zone: machine.zone, brand: null, machineType: machine.type },
+      where: { ...scope, zone: machine.zone, brand: null, machineType: machine.type, machineId: null },
       include,
     });
     if (rule) return rule;
 
     // 4. Zone seule
     rule = await this.prisma.escalationRule.findFirst({
-      where: { isActive: true, zone: machine.zone, brand: null, machineType: null },
+      where: { ...scope, zone: machine.zone, brand: null, machineType: null, machineId: null },
       include,
     });
     if (rule) return rule;
 
     // 5. Brand seule
     rule = await this.prisma.escalationRule.findFirst({
-      where: { isActive: true, brand: machine.brand, zone: null },
+      where: { ...scope, brand: machine.brand, zone: null, machineId: null },
       include,
     });
     if (rule) return rule;
 
     // 6. Par priorité
     rule = await this.prisma.escalationRule.findFirst({
-      where: { isActive: true, priority: ticket.priority as any, zone: null, brand: null },
+      where: { ...scope, priority: ticket.priority as any, zone: null, brand: null, machineId: null },
       include,
     });
     if (rule) return rule;
 
     // 7. Fallback par défaut
     rule = await this.prisma.escalationRule.findFirst({
-      where: { isDefault: true, isActive: true },
+      where: { ...scope, isDefault: true, machineId: null },
       include,
     });
     return rule;
@@ -178,12 +324,19 @@ export class EscalationService {
           },
         });
 
-        // TODO: Envoyer la vraie notification (push, sms, email)
-        this.logger.log(
-          `[ESCALADE] Niveau ${levelNumber} | ${channel} → User ${levelUser.userId} | Ticket ${ticketId}`,
-        );
       }
     }
+
+    // La livraison reelle, une fois les traces ecrites. Elle etait un TODO
+    // depuis l'origine : le niveau montait, la ligne s'ecrivait, et aucun
+    // telephone ne sonnait.
+    await this.delivery.deliver({
+      ticketId,
+      machineName: ticket.machine?.name ?? 'machine inconnue',
+      levelNumber,
+      userIds: level.users.map((u) => u.userId),
+      description: ticket.description,
+    });
 
     return { level: levelNumber, notified: level.users.length, channels: level.channels };
   }
@@ -294,9 +447,65 @@ export class EscalationService {
   // RULE / LEVEL UPDATES + DELETES
   // ============================================
 
-  async updateRule(id: string, data: any) {
-    const { levels, ...ruleData } = data;
-    return this.prisma.escalationRule.update({ where: { id }, data: ruleData });
+  /**
+   * Modifie une regle. Champs BLANCS-LISTES, et `companyId` n'en fait pas
+   * partie.
+   *
+   * Le filtre de lecture empechait bien un CLIENT_ADMIN de VOIR la regle d'une
+   * autre societe, mais rien ne l'empechait d'envoyer `companyId` dans le
+   * corps du PUT : sa propre regle changeait alors de proprietaire, et il
+   * ecrivait donc chez le voisin. Une frontiere qui ne tient qu'en lecture
+   * n'est pas une frontiere.
+   *
+   * `levels` est ecarte aussi : les niveaux ont leurs propres endpoints, les
+   * accepter ici ferait deux chemins d'ecriture pour la meme donnee.
+   */
+  async updateRule(id: string, data: RuleInput & { levels?: RuleLevelInput[] }) {
+    return this.prisma.$transaction(async (tx) => {
+      await tx.escalationLevel.findMany({ where: { ruleId: id }, select: { id: true } });
+      await tx.escalationRule.update({ where: { id }, data: pickRuleFields(data) });
+
+      if (data.levels) {
+        const existing = await tx.escalationLevel.findMany({
+          where: { ruleId: id },
+          select: { id: true, _count: { select: { notifications: true } } },
+        });
+        const kept = new Set(data.levels.map((l) => l.id).filter(Boolean));
+
+        // Niveaux retires du formulaire. Un niveau qui a DEJA notifie
+        // quelqu'un n'est pas supprime : sa suppression effacerait
+        // l'historique d'escalade qui s'y rattache (FK RESTRICT, et c'est
+        // voulu). On le laisse en place plutot que de perdre le passe.
+        for (const level of existing) {
+          if (kept.has(level.id)) continue;
+          if (level._count.notifications > 0) {
+            this.logger.warn(
+              `Niveau ${level.id.slice(0, 8)} conserve : ${level._count.notifications} notification(s) s'y rattachent`,
+            );
+            continue;
+          }
+          await tx.escalationLevelUser.deleteMany({ where: { levelId: level.id } });
+          await tx.escalationLevel.delete({ where: { id: level.id } });
+        }
+
+        for (const level of data.levels) {
+          await this.writeLevel(tx, id, level);
+        }
+      }
+
+      return tx.escalationRule.findUnique({
+        where: { id },
+              // Ordre du rang, puis de creation : deux niveaux au MEME rang existent
+      // dans les donnees heritees de l'ancien ecran, et un tri sur le seul
+      // rang les rendrait interchangeables d'un chargement a l'autre.
+      include: {
+        levels: {
+          include: { users: true },
+          orderBy: [{ level: 'asc' }, { createdAt: 'asc' }],
+        },
+      },
+      });
+    });
   }
 
   async updateLevel(id: string, data: any) {

@@ -1,5 +1,5 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { PrismaService } from '../prisma/prisma.service';
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import { TENANT_PRISMA, type TenantPrisma } from '../prisma/tenant-prisma';
 
 /**
  * Owns the `ReinforcementRequest` lifecycle: a technician asks a peer for help
@@ -12,7 +12,7 @@ import { PrismaService } from '../prisma/prisma.service';
 export class ReinforcementService {
   private readonly logger = new Logger(ReinforcementService.name);
 
-  constructor(private prisma: PrismaService) {}
+  constructor(@Inject(TENANT_PRISMA) private prisma: TenantPrisma) {}
 
   async requestReinforcement(data: {
     ticketId: string;
