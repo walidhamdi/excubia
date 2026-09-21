@@ -1,0 +1,319 @@
+{
+  "eval_machine": "MA-SK-02",
+  "eval_horizon_seconds": 500600.0,
+  "eval_horizon_days": 5.79,
+  "episodes_per_fault": 50,
+  "anchor_seed": 4242,
+  "tiers": [
+    {
+      "tier": "36h",
+      "model_version": "v3-current-36h",
+      "n_train_windows": 25908,
+      "threshold": 0.7017017824875763,
+      "simulated_days_per_machine": 1.5,
+      "clean_eval": {
+        "machine": "MA-SK-02",
+        "windows": 50051,
+        "days": 5.79,
+        "alerting_windows": 515,
+        "window_level_fpr": 0.01029,
+        "false_alarm_clusters": 250,
+        "false_alarm_clusters_per_day": 43.15
+      },
+      "per_fault": {
+        "OverCurrent (step 12 A, 50 s)": {
+          "episodes": 50,
+          "detected": 50,
+          "episode_recall": 1.0,
+          "median_latency_s": 8.0,
+          "p90_latency_s": 14.0,
+          "windows_overlapping_episodes": 541,
+          "alerting_windows": 1001
+        },
+        "BearingWear (ramp +2.5 A, 2 h)": {
+          "episodes": 50,
+          "detected": 48,
+          "episode_recall": 0.96,
+          "median_latency_s": 956.0,
+          "p90_latency_s": 5498.0,
+          "windows_overlapping_episodes": 36294,
+          "alerting_windows": 913
+        },
+        "SensorFailure (stuck 3.5 A, 120 s)": {
+          "episodes": 50,
+          "detected": 0,
+          "episode_recall": 0.0,
+          "median_latency_s": null,
+          "p90_latency_s": null,
+          "windows_overlapping_episodes": 890,
+          "alerting_windows": 508
+        }
+      },
+      "precision_by_assumed_prevalence": {
+        "1 per day": {
+          "assumed_episodes_per_day": 1.0,
+          "true_positives_per_day": 0.98,
+          "false_alarms_per_day": 43.1482,
+          "precision": 0.0222
+        },
+        "1 per week": {
+          "assumed_episodes_per_day": 0.1429,
+          "true_positives_per_day": 0.14,
+          "false_alarms_per_day": 43.1482,
+          "precision": 0.0032
+        },
+        "1 per month": {
+          "assumed_episodes_per_day": 0.0333,
+          "true_positives_per_day": 0.0327,
+          "false_alarms_per_day": 43.1482,
+          "precision": 0.0008
+        },
+        "_note": "Recall averaged over the fault types the model actually detects (BearingWear (ramp +2.5 A, 2 h), OverCurrent (step 12 A, 50 s)). SensorFailure is excluded because its recall is 0 -- including it would drag an average that is already not a like-for-like mix of real plant faults."
+      }
+    },
+    {
+      "tier": "100k",
+      "model_version": "v3-current-100k",
+      "n_train_windows": 100104,
+      "threshold": 0.6984099583381311,
+      "simulated_days_per_machine": 5.79,
+      "clean_eval": {
+        "machine": "MA-SK-02",
+        "windows": 50051,
+        "days": 5.79,
+        "alerting_windows": 494,
+        "window_level_fpr": 0.00987,
+        "false_alarm_clusters": 256,
+        "false_alarm_clusters_per_day": 44.18
+      },
+      "per_fault": {
+        "OverCurrent (step 12 A, 50 s)": {
+          "episodes": 50,
+          "detected": 50,
+          "episode_recall": 1.0,
+          "median_latency_s": 8.0,
+          "p90_latency_s": 14.0,
+          "windows_overlapping_episodes": 541,
+          "alerting_windows": 940
+        },
+        "BearingWear (ramp +2.5 A, 2 h)": {
+          "episodes": 50,
+          "detected": 48,
+          "episode_recall": 0.96,
+          "median_latency_s": 1073.0,
+          "p90_latency_s": 5508.0,
+          "windows_overlapping_episodes": 36294,
+          "alerting_windows": 751
+        },
+        "SensorFailure (stuck 3.5 A, 120 s)": {
+          "episodes": 50,
+          "detected": 0,
+          "episode_recall": 0.0,
+          "median_latency_s": null,
+          "p90_latency_s": null,
+          "windows_overlapping_episodes": 890,
+          "alerting_windows": 487
+        }
+      },
+      "precision_by_assumed_prevalence": {
+        "1 per day": {
+          "assumed_episodes_per_day": 1.0,
+          "true_positives_per_day": 0.98,
+          "false_alarms_per_day": 44.1838,
+          "precision": 0.0217
+        },
+        "1 per week": {
+          "assumed_episodes_per_day": 0.1429,
+          "true_positives_per_day": 0.14,
+          "false_alarms_per_day": 44.1838,
+          "precision": 0.0032
+        },
+        "1 per month": {
+          "assumed_episodes_per_day": 0.0333,
+          "true_positives_per_day": 0.0327,
+          "false_alarms_per_day": 44.1838,
+          "precision": 0.0007
+        },
+        "_note": "Recall averaged over the fault types the model actually detects (BearingWear (ramp +2.5 A, 2 h), OverCurrent (step 12 A, 50 s)). SensorFailure is excluded because its recall is 0 -- including it would drag an average that is already not a like-for-like mix of real plant faults."
+      }
+    },
+    {
+      "tier": "1m",
+      "model_version": "v3-current-1m",
+      "n_train_windows": 1000095,
+      "threshold": 0.6958360836359508,
+      "simulated_days_per_machine": 57.88,
+      "clean_eval": {
+        "machine": "MA-SK-02",
+        "windows": 50051,
+        "days": 5.79,
+        "alerting_windows": 505,
+        "window_level_fpr": 0.01009,
+        "false_alarm_clusters": 257,
+        "false_alarm_clusters_per_day": 44.36
+      },
+      "per_fault": {
+        "OverCurrent (step 12 A, 50 s)": {
+          "episodes": 50,
+          "detected": 50,
+          "episode_recall": 1.0,
+          "median_latency_s": 8.0,
+          "p90_latency_s": 12.2,
+          "windows_overlapping_episodes": 541,
+          "alerting_windows": 997
+        },
+        "BearingWear (ramp +2.5 A, 2 h)": {
+          "episodes": 50,
+          "detected": 49,
+          "episode_recall": 0.98,
+          "median_latency_s": 1034.0,
+          "p90_latency_s": 5490.0,
+          "windows_overlapping_episodes": 36294,
+          "alerting_windows": 1073
+        },
+        "SensorFailure (stuck 3.5 A, 120 s)": {
+          "episodes": 50,
+          "detected": 0,
+          "episode_recall": 0.0,
+          "median_latency_s": null,
+          "p90_latency_s": null,
+          "windows_overlapping_episodes": 890,
+          "alerting_windows": 499
+        }
+      },
+      "precision_by_assumed_prevalence": {
+        "1 per day": {
+          "assumed_episodes_per_day": 1.0,
+          "true_positives_per_day": 0.99,
+          "false_alarms_per_day": 44.3564,
+          "precision": 0.0218
+        },
+        "1 per week": {
+          "assumed_episodes_per_day": 0.1429,
+          "true_positives_per_day": 0.1414,
+          "false_alarms_per_day": 44.3564,
+          "precision": 0.0032
+        },
+        "1 per month": {
+          "assumed_episodes_per_day": 0.0333,
+          "true_positives_per_day": 0.033,
+          "false_alarms_per_day": 44.3564,
+          "precision": 0.0007
+        },
+        "_note": "Recall averaged over the fault types the model actually detects (BearingWear (ramp +2.5 A, 2 h), OverCurrent (step 12 A, 50 s)). SensorFailure is excluded because its recall is 0 -- including it would drag an average that is already not a like-for-like mix of real plant faults."
+      }
+    }
+  ],
+  "threshold_sweep": {
+    "tier": "1m",
+    "model_version": "v3-current-1m",
+    "shipped_quantile": 0.99,
+    "note": "Same model at every row. Only the cut moves. p99 is what ships; the lower rows show what an operating point chosen for alert budget rather than for protocol would cost in recall.",
+    "rows": [
+      {
+        "alert_quantile": 0.99,
+        "threshold": 0.695836,
+        "window_level_fpr": 0.01009,
+        "false_alarm_clusters_per_day": 44.36,
+        "OverCurrent (step 12 A, 50 s)": {
+          "episode_recall": 1.0,
+          "median_latency_s": 8.0
+        },
+        "BearingWear (ramp +2.5 A, 2 h)": {
+          "episode_recall": 0.98,
+          "median_latency_s": 1034.0
+        },
+        "SensorFailure (stuck 3.5 A, 120 s)": {
+          "episode_recall": 0.0,
+          "median_latency_s": null
+        }
+      },
+      {
+        "alert_quantile": 0.995,
+        "threshold": 0.699849,
+        "window_level_fpr": 0.004615,
+        "false_alarm_clusters_per_day": 28.48,
+        "OverCurrent (step 12 A, 50 s)": {
+          "episode_recall": 1.0,
+          "median_latency_s": 8.0
+        },
+        "BearingWear (ramp +2.5 A, 2 h)": {
+          "episode_recall": 0.98,
+          "median_latency_s": 1092.0
+        },
+        "SensorFailure (stuck 3.5 A, 120 s)": {
+          "episode_recall": 0.0,
+          "median_latency_s": null
+        }
+      },
+      {
+        "alert_quantile": 0.999,
+        "threshold": 0.705997,
+        "window_level_fpr": 0.000999,
+        "false_alarm_clusters_per_day": 7.59,
+        "OverCurrent (step 12 A, 50 s)": {
+          "episode_recall": 1.0,
+          "median_latency_s": 8.0
+        },
+        "BearingWear (ramp +2.5 A, 2 h)": {
+          "episode_recall": 0.96,
+          "median_latency_s": 1092.0
+        },
+        "SensorFailure (stuck 3.5 A, 120 s)": {
+          "episode_recall": 0.0,
+          "median_latency_s": null
+        }
+      },
+      {
+        "alert_quantile": 0.9995,
+        "threshold": 0.70796,
+        "window_level_fpr": 0.00044,
+        "false_alarm_clusters_per_day": 3.62,
+        "OverCurrent (step 12 A, 50 s)": {
+          "episode_recall": 1.0,
+          "median_latency_s": 8.0
+        },
+        "BearingWear (ramp +2.5 A, 2 h)": {
+          "episode_recall": 0.9,
+          "median_latency_s": 1384.0
+        },
+        "SensorFailure (stuck 3.5 A, 120 s)": {
+          "episode_recall": 0.0,
+          "median_latency_s": null
+        }
+      },
+      {
+        "alert_quantile": 0.9999,
+        "threshold": 0.712234,
+        "window_level_fpr": 0.00014,
+        "false_alarm_clusters_per_day": 1.21,
+        "OverCurrent (step 12 A, 50 s)": {
+          "episode_recall": 1.0,
+          "median_latency_s": 9.0
+        },
+        "BearingWear (ramp +2.5 A, 2 h)": {
+          "episode_recall": 0.86,
+          "median_latency_s": 2368.0
+        },
+        "SensorFailure (stuck 3.5 A, 120 s)": {
+          "episode_recall": 0.0,
+          "median_latency_s": null
+        }
+      }
+    ]
+  },
+  "flatline_rule": {
+    "rule": "(mean > 1.0) & (std < 0.10)",
+    "status": "NOT part of any model. Measured only.",
+    "firings_on_1m_train_windows": 0,
+    "n_train_windows": 1000095,
+    "firings_on_clean_eval_windows": 0,
+    "n_clean_eval_windows": 50051,
+    "stuck_episodes": {
+      "episodes": 50,
+      "detected": 50,
+      "episode_recall": 1.0,
+      "firing_windows": 327
+    }
+  }
+}

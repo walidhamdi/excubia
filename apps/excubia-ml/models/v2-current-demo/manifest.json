@@ -1,0 +1,56 @@
+{
+  "model_version": "v2-current-demo",
+  "model": "IsolationForest",
+  "sensor": "CURRENT",
+  "sklearn_version": "1.9.0",
+  "artifact": "isolation_forest_current.joblib",
+  "artifact_sha256": "cf3beec6e0670f03897f238d07c5f804dfbdee971504133d98266155058b4c1b",
+  "hyperparameters": {
+    "n_estimators": 200,
+    "max_samples": 256,
+    "random_state": 42,
+    "contamination": "auto"
+  },
+  "score_transform": "-score_samples",
+  "score_transform_note": "anomaly_score = -model.score_samples(X). Higher = more anomalous. Serving code that returns score_samples() raw gets about -0.42 on every healthy window, compares it to 0.7017, and emits alert=false forever - a detector switched off in silence that looks healthy. contamination is never used: predict() and decision_function() are not called, only score_samples().",
+  "feature_columns": [
+    "mean",
+    "std",
+    "min",
+    "max",
+    "range",
+    "slope",
+    "deviation",
+    "delta_lag1"
+  ],
+  "window": {
+    "seconds": 60.0,
+    "step_seconds": 10.0,
+    "min_points": 25,
+    "expected_points": 30,
+    "max_gap_seconds": 5.0,
+    "interval": "half-open [start, start+60)",
+    "no_interpolation": true
+  },
+  "alert_quantile": 0.99,
+  "threshold": 0.7017017824875763,
+  "threshold_note": "p99 of TRAIN scores, locked before eval was scored. Derived from synthetic data - recompute on real SHADOW windows and ship as a new model_version before trusting it in production.",
+  "train_machines": [
+    "KO-WH-01",
+    "MA-SK-01"
+  ],
+  "eval_machines": [
+    "MA-SK-02"
+  ],
+  "n_train_windows": 25908,
+  "n_eval_windows": 12954,
+  "trained_on": "synthetic",
+  "provenance_warning": "This model has NEVER seen real Excubia telemetry. Training data comes from excubia_ml.simulator.generate (seeded NumPy). The three datasets/v2/queries/*.sql are 'SELECT 1;' placeholders. The dataset is normal-only: no labels, no fault episodes, therefore NO recall or precision figure exists for this model.",
+  "measured_detection": {
+    "note": "Synthetic fault injection, scored through the real pipeline. Not a recall figure - three hand-built episodes.",
+    "overcurrent_step_12A": "10/10 windows alerted",
+    "bearing_ramp_plus2.5A_2h": "22/725 windows (3.0%) - peaks near 7 A so the incumbent 9 A rule stays silent; this is the business case",
+    "stuck_sensor_flat_3.5A": "0/17 windows - the forest does not detect this; a two-line rule (mean > 1.0 && std < 0.10) catches 7/17 with 0 false positives on 38141 healthy windows"
+  },
+  "retrained_note": "Retrained headlessly by demo_pipeline/train_model.py from the seeded v2 simulator; identical recipe/seed as v2-current-20260825."
+}

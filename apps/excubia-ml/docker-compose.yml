@@ -1,0 +1,52 @@
+# Excubia ML sidecar.
+#
+# Its own compose file, like the frontend and the edge — see the header of
+# apps/excubia-server/docker-compose.yml. Joined to the shared external network
+# so the backend can reach it by service name.
+#
+# Deliberately NOT in the backend's `depends_on`: `depends_on` does not cross
+# compose files, and more importantly the backend must tolerate this service
+# being absent. That is the whole point of fail-closed — a degraded ML feature
+# must never become a backend that will not boot.
+
+services:
+  excubia-ml:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      # Same reason as apps/excubia-server/docker-compose.yml: the docker
+      # bridge MTU is smaller than the host WiFi MTU and truncates package
+      # downloads. scikit-learn is a large wheel and hits this every time.
+      network: host
+    image: excubia-ml:latest
+    container_name: excubia-ml
+    restart: unless-stopped
+    environment:
+      ML_MODEL_DIR: /app/models/v3-current-1m
+    ports:
+      # host:container. 8001 on the host because 8000 (ML demo default), 8080
+      # (edge), 8088 (dashboard), 8089 (dashboard-ng), 9000/9001 (minio,
+      # mosquitto ws) are taken. In production the backend does not use the
+      # host port at all — it resolves http://excubia-ml:8000 over the network.
+      - "${ML_SIDECAR_PORT:-8001}:8000"
+    healthcheck:
+      # /health returns 503 until the model is loaded and verified, so an
+      # unhealthy container here means "the model was refused", not "the
+      # process died".
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/health').status==200 else 1)",
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 20s
+    networks:
+      - excubia-network
+
+networks:
+  excubia-network:
+    external: true

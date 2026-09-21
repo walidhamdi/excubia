@@ -1,0 +1,22 @@
+{
+  "tier": "36h",
+  "horizon_seconds": 129600.0,
+  "horizon_days": 1.5,
+  "windower": "window_stats (reference)",
+  "train_machines": [
+    "KO-WH-01",
+    "MA-SK-01"
+  ],
+  "eval_machines": [
+    "MA-SK-02"
+  ],
+  "n_train_windows": 25908,
+  "n_eval_windows": 12954,
+  "per_machine": {
+    "KO-WH-01": 12954,
+    "MA-SK-01": 12954,
+    "MA-SK-02": 12954
+  },
+  "build_seconds": 4.1,
+  "out_dir": "/home/skander/Desktop/excubia/ml-research/notebooks/datasets/v3/36h"
+}

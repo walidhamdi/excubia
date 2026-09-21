@@ -1,0 +1,72 @@
+{
+  "version": "v1",
+  "baselines": [
+    {
+      "machineId": "9c9384aa-b976-4f0a-9488-7e3951027828",
+      "machine": "MA-SK-01",
+      "sensorType": "CURRENT",
+      "mean": 3.0044262879557033,
+      "std": 0.19640971428439985,
+      "number_of_source_observations": 260533,
+      "n_windows": 8694,
+      "timestamp_range": [
+        1786022918.165,
+        1786118638.165
+      ]
+    },
+    {
+      "machineId": "9c9384aa-b976-4f0a-9488-7e3951027828",
+      "machine": "MA-SK-01",
+      "sensorType": "VIBRATION",
+      "mean": 0.19898039010180782,
+      "std": 0.0334957151216069,
+      "number_of_source_observations": 260533,
+      "n_windows": 8694,
+      "timestamp_range": [
+        1786022918.165,
+        1786118638.165
+      ]
+    },
+    {
+      "machineId": "9f167663-4e47-44bf-a9df-3029776e4b32",
+      "machine": "KO-WH-01",
+      "sensorType": "CURRENT",
+      "mean": 3.00219364379576,
+      "std": 0.19798715853198443,
+      "number_of_source_observations": 260827,
+      "n_windows": 8704,
+      "timestamp_range": [
+        1786022818.582,
+        1786118638.582
+      ]
+    },
+    {
+      "machineId": "c8fb014d-880f-4dd8-aadb-ff565189099e",
+      "machine": "MA-SK-02",
+      "sensorType": "CURRENT",
+      "mean": 3.00534352927877,
+      "std": 0.20600161708061654,
+      "number_of_source_observations": 459435,
+      "n_windows": 15334,
+      "timestamp_range": [
+        1786022881.777,
+        1786383531.777
+      ]
+    },
+    {
+      "machineId": "c8fb014d-880f-4dd8-aadb-ff565189099e",
+      "machine": "MA-SK-02",
+      "sensorType": "VIBRATION",
+      "mean": 0.1988778461348668,
+      "std": 0.03347632464685566,
+      "number_of_source_observations": 459171,
+      "n_windows": 15325,
+      "timestamp_range": [
+        1786022881.777,
+        1786383531.777
+      ]
+    }
+  ],
+  "exclusion_rules_version": "audit-2026-08-10",
+  "timestamp_field": "Event.data.timestamp"
+}

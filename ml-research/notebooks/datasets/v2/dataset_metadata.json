@@ -1,0 +1,26 @@
+{
+  "title": "dataset v2",
+  "horizon_seconds": 129600.0,
+  "cadence_seconds": 2.0,
+  "cycle_period_seconds": 23.0,
+  "cycle_amplitude_amperes": 0.85,
+  "cycle_noise_amperes": 0.04,
+  "shift_low_amperes": 3.2,
+  "shift_high_amperes": 4.4,
+  "shift_seconds": 7200.0,
+  "running_seconds": 1400.0,
+  "off_seconds": 130.0,
+  "standby_seconds": 130.0,
+  "idle_mean_amperes": 0.05,
+  "idle_noise_amperes": 0.01,
+  "dropout_rate": 0.02,
+  "quantize_decimals": 3,
+  "max_internal_gap_seconds": 5.0,
+  "train_machines": ["KO-WH-01", "MA-SK-01"],
+  "eval_machines": ["MA-SK-02"],
+  "machines": [
+    {"name": "KO-WH-01", "seed": 101, "sensors": ["CURRENT"]},
+    {"name": "MA-SK-01", "seed": 202, "sensors": ["CURRENT", "VIBRATION", "TOWER"]},
+    {"name": "MA-SK-02", "seed": 303, "sensors": ["CURRENT", "VIBRATION", "TOWER"]}
+  ]
+}

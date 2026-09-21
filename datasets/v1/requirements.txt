@@ -1,0 +1,19 @@
+# Dependances exactes ayant produit v1.
+#
+#   python3 -m venv .venv && . .venv/bin/activate && pip install -r requirements.txt
+#
+# `.venv/` est deja couvert par le .gitignore racine (`venv/`, `.venv/`) : ne
+# jamais committer l'environnement, seulement ce fichier.
+#
+# Les versions sont EPINGLEES. Le format Parquet et les regles d'arrondi
+# flottant de pandas/numpy suffisent a changer les octets produits ; l'egalite
+# d'empreinte verifiee dans le rapport n'a de sens qu'a versions identiques.
+pandas==3.0.5
+numpy==2.5.2
+pyarrow==25.0.1
+
+# Hors pip, requis sur l'hote :
+#   python 3.12.3
+#   psql 16 — atteint par defaut via `docker exec excubia-postgres`,
+#             surchargeable par la variable d'environnement EXCUBIA_PSQL
+#   sqlite3 — module de la bibliotheque standard, aucun binaire CLI necessaire

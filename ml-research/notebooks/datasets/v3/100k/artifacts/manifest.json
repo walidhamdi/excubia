@@ -1,0 +1,54 @@
+{
+  "model_version": "v3-current-100k",
+  "model": "IsolationForest",
+  "sensor": "CURRENT",
+  "sklearn_version": "1.9.0",
+  "artifact": "isolation_forest_current.joblib",
+  "artifact_sha256": "c9b9c10a6c03c930617442000acba024e424bed4396783bb136561fb0964bc4f",
+  "hyperparameters": {
+    "n_estimators": 200,
+    "max_samples": 256,
+    "random_state": 42,
+    "contamination": "auto"
+  },
+  "score_transform": "-score_samples",
+  "score_transform_note": "anomaly_score = -model.score_samples(X). Higher = more anomalous. Serving code that returns score_samples() raw gets about -0.42 on every healthy window, compares it to the threshold, and emits alert=false forever - a detector switched off in silence that looks healthy. contamination is never used: predict() and decision_function() are not called, only score_samples().",
+  "feature_columns": [
+    "mean",
+    "std",
+    "min",
+    "max",
+    "range",
+    "slope",
+    "deviation",
+    "delta_lag1"
+  ],
+  "window": {
+    "seconds": 60.0,
+    "step_seconds": 10.0,
+    "min_points": 25,
+    "expected_points": 30,
+    "max_gap_seconds": 5.0,
+    "interval": "half-open [start, start+60)",
+    "no_interpolation": true
+  },
+  "alert_quantile": 0.99,
+  "threshold": 0.6984099583381311,
+  "threshold_note": "p99 of TRAIN scores, locked before eval was scored. Derived from synthetic data - recompute on real SHADOW windows and ship as a new model_version before trusting it in production.",
+  "train_machines": [
+    "KO-WH-01",
+    "MA-SK-01"
+  ],
+  "eval_machines": [
+    "MA-SK-02"
+  ],
+  "n_train_windows": 100104,
+  "n_eval_windows": 50051,
+  "train_alert_rate": 0.010029569247982099,
+  "eval_alert_rate": 0.009869932668677948,
+  "trained_on": "synthetic",
+  "simulated_horizon_seconds": 500600.0,
+  "simulated_days_per_machine": 5.79,
+  "windower": "window_stats_fast",
+  "fit_seconds": 0.42
+}

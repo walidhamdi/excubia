@@ -1,0 +1,34 @@
+# EXACT pins, not lower bounds.
+#
+# The research slice uses `>=` (notebooks/datasets/v2/requirements.txt), which
+# is right for a notebook and wrong for a serving artefact. Two reasons this
+# one is pinned hard:
+#
+#   1. scikit-learn MUST equal the version the pickle was written under
+#      (1.9.0, recorded in the model manifest). Unpickling a tree ensemble
+#      across versions succeeds and then returns different numbers.
+#      `Detector.load()` refuses to serve on a mismatch, so a drift here is a
+#      failed deploy rather than a silently wrong detector — but only if the
+#      pin and the manifest are kept in step.
+#   2. numpy's linear algebra decides `slope`. Rebuilding dataset v2 under a
+#      different numpy reproduced every column bit-for-bit except slope, which
+#      moved by one ULP. That is under the parity tolerance, but it is the
+#      reason the tolerance exists.
+
+scikit-learn==1.9.0
+numpy==2.5.2
+scipy==1.18.1
+joblib==1.6.0
+threadpoolctl==3.6.0
+
+fastapi==0.141.1
+starlette==1.6.0
+pydantic==2.13.5
+uvicorn[standard]==0.52.4
+anyio==4.15.1
+
+# Test-only. Kept here rather than in a second file: the image is small and a
+# container you cannot run the contract tests inside is a container you cannot
+# debug in place.
+pytest==8.4.2
+httpx==0.28.1

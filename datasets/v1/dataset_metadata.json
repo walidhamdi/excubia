@@ -1,0 +1,157 @@
+{
+  "version": "v1",
+  "source": {
+    "telemetry": {
+      "engine": "PostgreSQL 16 / TimescaleDB",
+      "database": "excubia",
+      "table": "Event",
+      "container": "excubia-postgres",
+      "query": "queries/02_events.sql"
+    },
+    "ground_truth": {
+      "engine": "SQLite",
+      "path": "/home/skander/Desktop/excubia/apps/jetson-simulator/api/prisma/jetson-simulator.db",
+      "table": "FaultInjectionEpisode",
+      "mode": "ro",
+      "query": "queries/03_fault_episodes.sql"
+    },
+    "machine_map": {
+      "query": "queries/01_jetson_machine_map.sql",
+      "join": "Jetson.matricule -> JetsonAssignment (unboundAt IS NULL) -> Machine.id",
+      "warning": "Machine.matricule est un identifiant DIFFERENT du matricule jetson"
+    },
+    "read_only": true
+  },
+  "extraction_cutoff": {
+    "ts": 1786383535.443,
+    "utc": "2026-08-10T17:38:55.443000+00:00",
+    "rationale": "le simulateur publie en continu ; sans borne, une extraction rejouee renverrait plus de lignes que v1"
+  },
+  "timestamp_field": "Event.data.timestamp",
+  "timestamp_rationale": "createdAt est l'heure d'INGESTION serveur ; l'ecart avec l'emission atteint 136,5 s, soit plus qu'un intervalle de publication. L'utiliser placerait des releves du mauvais cote d'une frontiere d'episode.",
+  "signal_fields": {
+    "CURRENT": "data.value",
+    "VIBRATION": "data.anomaly_score"
+  },
+  "window": {
+    "seconds": 60.0,
+    "step_seconds": 10.0,
+    "min_points": 25,
+    "expected_points": 30,
+    "max_gap_seconds": 5.0,
+    "no_interpolation": true
+  },
+  "FEATURE_COLUMNS": [
+    "mean",
+    "std",
+    "min",
+    "max",
+    "range",
+    "slope",
+    "deviation",
+    "delta_lag1"
+  ],
+  "METADATA_COLUMNS": [
+    "machineId",
+    "machine",
+    "sensorType",
+    "windowStart",
+    "windowEnd",
+    "n_points"
+  ],
+  "GROUND_TRUTH_COLUMNS": [
+    "is_fault",
+    "is_dropout",
+    "faultMode",
+    "episodeId"
+  ],
+  "EXCLUSION_COLUMNS": [
+    "untracked",
+    "in_guard",
+    "sec_since_episode_end"
+  ],
+  "eval_classes": {
+    "REAL_FAULT": 107,
+    "DROPOUT": 6,
+    "UNTRACKED": 1452,
+    "IN_GUARD": 16,
+    "VERIFIED_NORMAL": 56751
+  },
+  "eval_class_precedence": [
+    "REAL_FAULT",
+    "DROPOUT",
+    "UNTRACKED",
+    "IN_GUARD",
+    "VERIFIED_NORMAL"
+  ],
+  "exclusion_rules": {
+    "version": "audit-2026-08-10",
+    "guard_seconds": 20.0,
+    "rules": [
+      "in_guard : chevauche [startedAt, endedAt + 20 s] — garde asymetrique, un AR(1) n'anticipe pas",
+      "untracked : machine MA-SK-02 et fenetre intersectant [2026-08-07T12:00Z, 2026-08-07T14:00Z]",
+      "fenetre franchissant un trou > 5 s rejetee",
+      "fenetre de moins de 25 points rejetee, jamais interpolee",
+      "untracked et in_guard NE SONT PAS du normal — utiliser features.verified_normal(), pas ~is_fault"
+    ]
+  },
+  "counts": {
+    "source_events": 293058,
+    "candidate_windows": 100831,
+    "valid_windows": 58332,
+    "train_windows": 26092,
+    "eval_windows": 58332,
+    "class_REAL_FAULT": 107,
+    "class_DROPOUT": 6,
+    "class_UNTRACKED": 1452,
+    "class_IN_GUARD": 16,
+    "class_VERIFIED_NORMAL": 56751,
+    "rejected": {
+      "points<25": 42441,
+      "trou>5s": 58
+    }
+  },
+  "split": {
+    "strategy": "par machine, jamais aleatoire",
+    "train": [
+      "MA-SK-01",
+      "KO-WH-01"
+    ],
+    "evaluation": "MA-SK-02",
+    "eval_is_superset_of_train": true,
+    "warning": "eval_set contient les fenetres d'entrainement (44,7 %) : tout taux de fausse alarme doit etre calcule sur MA-SK-02 seule. Et 7 episodes de panne machine seulement : IC sur le rappel ~±30 %."
+  },
+  "vibration_limitation": {
+    "field": "data.anomaly_score",
+    "issue": "deja la sortie d'un modele tournant sur le boitier",
+    "unknown": [
+      "version du modele edge",
+      "seuil edge"
+    ],
+    "training_machines": 1,
+    "consequence": "VIBRATION n'est pas comparable a CURRENT : on entraine sur le verdict d'un autre modele, non auditable et non reproductible."
+  },
+  "forbidden_fields": [
+    "state",
+    "priority",
+    "status",
+    "machineRegime",
+    "label",
+    "labelSource",
+    "feedbackType",
+    "faultValue",
+    "baselineMax",
+    "noise",
+    "phi",
+    "seed",
+    "validationRequestId",
+    "repairOrderId"
+  ],
+  "dependencies": {
+    "python": "3.12.3",
+    "pandas": "3.0.5",
+    "numpy": "2.5.2",
+    "pyarrow": "25.0.1",
+    "requirements": "requirements.txt"
+  }
+}

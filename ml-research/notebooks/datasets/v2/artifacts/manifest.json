@@ -1,0 +1,37 @@
+{
+  "model_version": "v2-current-demo",
+  "model": "IsolationForest",
+  "sensor": "CURRENT",
+  "sklearn_version": "1.9.0",
+  "artifact": "isolation_forest_current.joblib",
+  "artifact_sha256": "cf3beec6e0670f03897f238d07c5f804dfbdee971504133d98266155058b4c1b",
+  "train_machines": [
+    "KO-WH-01",
+    "MA-SK-01"
+  ],
+  "eval_machines": [
+    "MA-SK-02"
+  ],
+  "feature_columns": [
+    "mean",
+    "std",
+    "min",
+    "max",
+    "range",
+    "slope",
+    "deviation",
+    "delta_lag1"
+  ],
+  "hyperparameters": {
+    "n_estimators": 200,
+    "max_samples": 256,
+    "random_state": 42
+  },
+  "score_transform": "-score_samples",
+  "alert_quantile": 0.99,
+  "threshold": 0.7017017824875763,
+  "n_train_windows": 25908,
+  "n_eval_windows": 12954,
+  "train_alert_rate": 0.010035510267098965,
+  "eval_alert_rate": 0.009726725335803613
+}

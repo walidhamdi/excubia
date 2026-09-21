@@ -1,0 +1,99 @@
+{
+  "model_version": "v3-current-1m",
+  "model": "IsolationForest",
+  "sensor": "CURRENT",
+  "sklearn_version": "1.9.0",
+  "artifact": "isolation_forest_current.joblib",
+  "artifact_sha256": "c28faa7b8d08525078830d3470917178c9b422ccd931c12afeb1040f92c5d2af",
+  "hyperparameters": {
+    "n_estimators": 200,
+    "max_samples": 256,
+    "random_state": 42,
+    "contamination": "auto"
+  },
+  "score_transform": "-score_samples",
+  "score_transform_note": "anomaly_score = -model.score_samples(X). Higher = more anomalous. Serving code that returns score_samples() raw gets about -0.42 on every healthy window, compares it to the threshold, and emits alert=false forever - a detector switched off in silence that looks healthy. contamination is never used: predict() and decision_function() are not called, only score_samples().",
+  "feature_columns": [
+    "mean",
+    "std",
+    "min",
+    "max",
+    "range",
+    "slope",
+    "deviation",
+    "delta_lag1"
+  ],
+  "window": {
+    "seconds": 60.0,
+    "step_seconds": 10.0,
+    "min_points": 25,
+    "expected_points": 30,
+    "max_gap_seconds": 5.0,
+    "interval": "half-open [start, start+60)",
+    "no_interpolation": true
+  },
+  "alert_quantile": 0.99,
+  "threshold": 0.6958360836359508,
+  "threshold_note": "p99 of TRAIN scores, locked before eval was scored. Derived from synthetic data - recompute on real SHADOW windows and ship as a new model_version before trusting it in production.",
+  "train_machines": [
+    "KO-WH-01",
+    "MA-SK-01"
+  ],
+  "eval_machines": [
+    "MA-SK-02"
+  ],
+  "n_train_windows": 1000095,
+  "n_eval_windows": 500049,
+  "trained_on": "synthetic",
+  "train_alert_rate": 0.010025047620476055,
+  "eval_alert_rate": 0.010169003437663108,
+  "simulated_horizon_seconds": 5000600.0,
+  "simulated_days_per_machine": 57.88,
+  "windower": "window_stats_fast",
+  "fit_seconds": 1.14,
+  "measured_detection": {
+    "method": "EPISODE-LEVEL. 50 injected episodes per fault type on held-out MA-SK-02, anchors seeded (4242) and constrained to start while the machine is RUNNING. An episode counts as detected if ANY window overlapping it alerts. Baseline fit on MA-SK-02's own CLEAN series, never a donor from the train machines.",
+    "eval_windows": 50051,
+    "eval_days": 5.79,
+    "overcurrent_step_12A_50s": "50/50 episodes (100%), median latency 8s. The incumbent 9 A rule also catches this; ML adds nothing here.",
+    "bearing_ramp_plus2.5A_2h": "49/50 episodes (98%), median latency 1034s. Peaks near 7 A so the incumbent 9 A rule stays silent. This is the business case.",
+    "stuck_sensor_flat_3.5A_120s": "0/50 episodes (0%). NOT DETECTED, and not detectable by this model: a flat 3.5 A sits mid-band for a magnitude detector. Needs a separate flatline/liveness check - see flatline_rule_measured below.",
+    "false_alarms_on_clean_held_out": "window-level FPR 1.01% (arithmetic: the threshold is a train p99), but 44.4 distinct false-alarm clusters per machine per day at this cut. That is the operational number.",
+    "accuracy_deliberately_absent": "No accuracy figure is reported. On this eval mix accuracy is ~94% dominated by true negatives, and a detector that alerted on nothing would score about the same. Use episode recall and false alarms per day.",
+    "operating_point_note": "Shipped at p99. Measured alternative: p99.9 (threshold 0.705997) gives 7.6 false alarms/day instead of 44.4, while OverCurrent stays at 100% and BearingWear moves 98% -> 96%. Recommended for any deployment judged on alert budget."
+  },
+  "flatline_rule_measured": {
+    "rule": "(mean > 1.0) & (std < 0.10)",
+    "status": "NOT part of this model. Measured alongside it, belongs beside classifyCurrent in sensor-thresholds.ts.",
+    "stuck_episodes": "50/50 episodes (100%)",
+    "false_positives": "0 firings on 1,000,095 train windows and 0 on 50,051 clean held-out windows."
+  },
+  "size_ablation": {
+    "note": "Trained at 25,908 / 100,104 / 1,000,095 windows with identical hyperparameters. Episode recall moved OverCurrent 100%->100%, BearingWear 96%->98%, SensorFailure 0%->0%. With max_samples=256 the forest fits at most 200x256 sampled points regardless of pool size, so dataset volume is not the lever for this detector.",
+    "measured": {
+      "36h": {
+        "n_train_windows": 25908,
+        "threshold": 0.7017017824875763,
+        "overcurrent": 1.0,
+        "bearing": 0.96,
+        "stuck": 0.0
+      },
+      "100k": {
+        "n_train_windows": 100104,
+        "threshold": 0.6984099583381311,
+        "overcurrent": 1.0,
+        "bearing": 0.96,
+        "stuck": 0.0
+      },
+      "1m": {
+        "n_train_windows": 1000095,
+        "threshold": 0.6958360836359508,
+        "overcurrent": 1.0,
+        "bearing": 0.98,
+        "stuck": 0.0
+      }
+    }
+  },
+  "provenance_warning": "This model has NEVER seen real Excubia telemetry. Training data comes from excubia_ml.simulator.generate (seeded NumPy). 1,000,095 windows is 57.88 SIMULATED days per machine from a seeded generator - it is not 58 days of real data, and more draws from the same generator add no information about real machines. The dataset is normal-only; the detection figures above come from synthetic fault injection on the held-out machine, not from observed plant faults. Recompute the threshold on real SHADOW windows and ship as a new model_version before trusting this in production.",
+  "retrained_note": "Trained by demo_pipeline/train_model_v3.py on the 1m tier. The 36h tier of the same pipeline reproduces v2-current-demo's artifact sha256 (cf3beec6...) and threshold 0.7017017824875763 exactly, which is the determinism evidence for this build."
+}
