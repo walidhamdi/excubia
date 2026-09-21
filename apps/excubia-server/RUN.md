@@ -2,11 +2,18 @@
 
 Prereqs: Docker + Docker Compose, Node 20+.
 
-## 1. Infra (Postgres / Redis / MinIO — travels with this repo)
+## 1. Infra (Postgres / mosquitto / MinIO — travels with this repo)
 ```bash
-docker compose up -d        # add sudo if your user isn't in the docker group
+docker network create excubia-network            # une fois : les 5 composes le declarent `external`
+docker compose up -d postgres mosquitto minio    # add sudo if your user isn't in the docker group
 ```
-MQTT is NOT here — it runs on the Jetson; the backend connects to it via MQTT_BROKER_URL.
+Nommer les services est necessaire : `docker compose up -d` tout court
+demarrerait aussi le service `backend`, qui publie :3001 et entrerait en
+conflit avec le processus node de l'hote.
+
+MQTT **est** ici depuis le decoupage infra : le broker mosquitto fait partie de
+ce compose (`deploy/mosquitto.conf`). Il ne tourne plus sur le Jetson, et plus
+dans le compose de l'edge. Il n'y a ni Redis ni Grafana.
 
 ## 2. One-time setup (.env + migrations + seed)
 ```bash
@@ -28,14 +35,17 @@ mot de passe.
 L'API est **fail-closed** : hors `POST /auth/login`, `GET /` et
 `POST /machines/register`, toute route exige un `Authorization: Bearer <token>`.
 
-**`POST /machines/register` exige désormais le token d'enrôlement de la
-société**, en header `x-enrollment-token` (ou `enrollmentToken` dans le corps),
-et identifie la machine par son **matricule**, plus par son IP. Récupérer le
-token :
-```bash
-psql "$DATABASE_URL" -tAc 'SELECT slug, "enrollmentToken" FROM "Company"'
-# ou, en SUPER_ADMIN : GET /companies
-```
+**`POST /machines/register` exige désormais le secret d'enrôlement**, en
+header **`x-enrollment-secret`**, et identifie la machine par son
+**matricule**, plus par son IP.
+
+Ce secret est celui de la **plateforme** (`DEVICE_ENROLLMENT_SECRET` dans
+`.env`), et non un jeton par société : `machines.controller.ts:101` et
+`jetsons.controller.ts:27` le lisent tous deux sous ce nom.
+
+> Le code de `apps/excubia-edge` ne l'envoie pas encore et reçoit donc un
+> **401**. C'est pourquoi la démonstration passe par `apps/jetson-simulator`,
+> qui parle le contrat courant.
 Tant que les Jetson ne sont pas reflashés, leur ré-enrôlement échoue en 401 —
 la télémétrie MQTT, elle, continue de fonctionner (la résolution MQTT est
 inchangée dans ce lot). Voir « Ordre opérationnel » ci-dessous.

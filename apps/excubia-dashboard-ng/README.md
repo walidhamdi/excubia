@@ -1,59 +1,41 @@
-# ExcubiaDashboardNg
+# excubia-dashboard-ng
 
-This project was generated using [Angular CLI](https://github.com/angular/angular-cli) version 21.2.19.
+Refonte Angular du tableau de bord. **Partielle et non démontrée** — voir les
+limites plus bas avant de l'utiliser.
 
-## Development server
+Angular 21 (standalone, zoneless) + NgRx + PrimeNG 21.
 
-To start a local development server, run:
-
-```bash
-ng serve
-```
-
-Once the server is running, open your browser and navigate to `http://localhost:4200/`. The application will automatically reload whenever you modify any of the source files.
-
-## Code scaffolding
-
-Angular CLI includes powerful code scaffolding tools. To generate a new component, run:
+**Port :** `4201` — déplacé depuis `:4200`, que l'interface du simulateur
+utilise et qui fait partie de la démonstration.
 
 ```bash
-ng generate component component-name
+npm install
+npm start
 ```
 
-For a complete list of available schematics (such as `components`, `directives`, or `pipes`), run:
+**La conception est documentée dans [`ARCHITECTURE.md`](ARCHITECTURE.md)** :
+flux de données, signals contre NgRx, table des mappers, choix des opérateurs
+RxJS, et une section « limites connues » honnête. C'est le document à lire, pas
+celui-ci.
 
-```bash
-ng generate --help
-```
+## État réel
 
-## Building
+**4 fonctionnalités sur ~13** : `login`, `companies`, `zones`, `machines`,
+`staff`. Absents : tableau de bord, ordres de réparation, analytique, flotte
+Jetson, base de connaissances, escalade, réglages, santé système, détail
+machine.
 
-To build the project run:
+Deux décalages connus avec le serveur :
 
-```bash
-ng build
-```
+- **`NoRefreshStrategy`** (`core/tokens/token-refresh.strategy.ts`) repose sur
+  la prémisse que l'API n'a pas d'endpoint de rafraîchissement et délivre un
+  JWT de 24 h. **Les deux moitiés sont fausses aujourd'hui** : `/auth/refresh`
+  existe et les jetons d'accès durent 15 min. L'application déconnecte donc
+  l'utilisateur toutes les quinze minutes.
+- **`capability.model.ts`** code en dur neuf capacités dérivées des rôles,
+  dont `staff:read` / `staff:manage`, qui **ne sont pas** au catalogue du
+  serveur (`user:read` / `user:update`). Il n'appelle jamais
+  `GET /roles/catalogue`. Sans danger — le masquage est cosmétique, le serveur
+  reste l'autorité — mais les deux divergeront.
 
-This will compile your project and store the build artifacts in the `dist/` directory. By default, the production build optimizes your application for performance and speed.
-
-## Running unit tests
-
-To execute unit tests with the [Vitest](https://vitest.dev/) test runner, use the following command:
-
-```bash
-ng test
-```
-
-## Running end-to-end tests
-
-For end-to-end (e2e) testing, run:
-
-```bash
-ng e2e
-```
-
-Angular CLI does not come with an end-to-end testing framework by default. You can choose one that suits your needs.
-
-## Additional Resources
-
-For more information on using the Angular CLI, including detailed command references, visit the [Angular CLI Overview and Command Reference](https://angular.dev/tools/cli) page.
+C'est pourquoi la démonstration passe par le tableau de bord React.

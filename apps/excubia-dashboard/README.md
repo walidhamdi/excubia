@@ -1,73 +1,55 @@
-# React + TypeScript + Vite
+# excubia-dashboard
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+Le tableau de bord d'administration. React 19 + Vite + TypeScript.
 
-Currently, two official plugins are available:
+**Port :** `5173` (dev) · `4173` (aperçu) · **API :** `VITE_API_URL`, défaut `http://localhost:3001`
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+```bash
+npm install
+npm run dev
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+Depuis la racine : `./scripts/demo-up.sh` démarre aussi le backend et le
+simulateur, sans quoi l'interface n'a rien à montrer.
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+## Pages
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-```
+| Route | Page |
+|---|---|
+| `/dashboard` | vue d'ensemble |
+| `/machines/:id` | détail machine — télémétrie, historique de pannes, temps d'arrêt |
+| `/tickets` | ordres de réparation |
+| `/my-activity` | activité du technicien connecté |
+| `/analytics` | analytique |
+| `/admin/companies` | sociétés clientes — **SUPER_ADMIN seulement** |
+| `/admin/zones` · `/admin/machines` · `/admin/users` · `/admin/jetsons` | administration |
+| `/admin/escalation` · `/admin/settings` | escalade, rôles, apprentissage, arrêts |
+| `/admin/knowledge` | base de connaissances |
+| `/system-health` | santé système |
+
+`/admin/stops` redirige vers `/admin/settings` : les arrêts planifiés sont
+devenus un réglage, pas une page.
+
+## Ce qui mérite d'être su
+
+**Le client API rafraîchit le jeton tout seul.** `services/apiClient.ts`
+intercepte un 401, rafraîchit une seule fois — en *single-flight*, donc dix
+requêtes simultanées ne déclenchent pas dix rafraîchissements — et rejoue la
+requête d'origine. `withCompany()` porte le `?companyId=` du super-admin.
+
+**Les notifications temps réel sont coupées.** `config.ts` :
+`NOTIFICATIONS_ENABLED = false`, en miroir du drapeau serveur. Le bandeau de
+diffusion réémettait « Jetson hors ligne » toutes les 30 s. L'escalade, elle,
+n'est pas de la diffusion et continue de partir.
+
+**L'interface parle encore `/tickets`.** Seul `GroupedOrdersTable` appelle
+`/repair-orders`. Le contrôleur de compatibilité côté serveur ne peut donc pas
+être supprimé, contrairement à ce que dit son propre commentaire.
+
+**Les droits sont affichés, pas appliqués.** `can()` / `canAny()` masquent ce
+qui n'est pas permis ; c'est du confort. L'autorité est le serveur, qui répond
+403 — un masquage oublié n'est pas une faille.
+
+## Scripts
+
+`npm run dev` · `build` (typecheck via `tsc -b`) · `preview` · `lint` · `typecheck`

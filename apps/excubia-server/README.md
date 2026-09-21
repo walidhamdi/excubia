@@ -1,98 +1,91 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# excubia-server
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+Le cerveau d'Excubia. NestJS + Prisma + Postgres. Il ingère la télémétrie MQTT,
+décide qu'une machine est en panne, ouvre un ordre de réparation, et fait
+monter l'escalade jusqu'à ce que quelqu'un réponde.
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+**Port :** `3001` · **Base :** Postgres (TimescaleDB) · **Broker :** mosquitto
 
-## Description
-
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
-
-## Project setup
+## Démarrer
 
 ```bash
-$ npm install
+docker compose up -d postgres mosquitto minio   # PAS `up -d` tout court : voir plus bas
+npm install
+npm run setup          # prisma generate + migrate deploy + db seed
+npm run start:dev
 ```
 
-## Compile and run the project
+Depuis la racine du dépôt, `./scripts/demo-up.sh` fait tout cela et démarre
+aussi le tableau de bord et le simulateur.
 
-```bash
-# development
-$ npm run start
+> **`docker compose up -d` tout court démarre aussi le service `backend`**,
+> qui publie `:3001` et entre en conflit avec le processus node de l'hôte.
+> Le compose n'est plus « infra seule » depuis qu'il embarque l'image du
+> backend. Nommer les services évite le conflit.
 
-# watch mode
-$ npm run start:dev
+Le réseau `excubia-network` est déclaré `external` par les cinq composes du
+dépôt : `docker network create excubia-network` une fois, ou laisser
+`demo-up.sh` / `dev-up.sh` le faire.
 
-# production mode
-$ npm run start:prod
-```
+Détails d'exploitation — RBAC, tenants, tests e2e : [`RUN.md`](RUN.md).
 
-## Run tests
+## Les modules
 
-```bash
-# unit tests
-$ npm run test
+`analytics` `auth` `companies` `downtime` `escalation` `events` `jetsons`
+`knowledge` `machines` `machine-state` `ml` `ml-metrics` `mqtt-gateway`
+`notifications` `rbac` `repair-orders` `skills` `stop-reason` `upload` `users`
+`validation` `wake` `zones` — plus `common`, `config`, `prisma`.
 
-# e2e tests
-$ npm run test:e2e
+La carte raisonnée, avec les dépendances et la propriété de chaque donnée :
+[`docs/domain-map.md`](../../docs/domain-map.md).
 
-# test coverage
-$ npm run test:cov
-```
+## Ce qu'il faut savoir avant de toucher au chemin des ordres
 
-## Deployment
+**`createAutoTicket` a trois verrous**, et ils sont délibérés
+(`src/mqtt-gateway/mqtt-gateway.service.ts`) :
 
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
+1. `learningMode === 'SHADOW'` — l'événement est enregistré, aucun ordre.
+   Défaut du schéma, 30 jours : une machine neuve observe avant d'agir.
+2. `sleepMode === true` — machine en maintenance, événement ignoré.
+3. **aucune règle d'escalade ne correspond** — l'ordre est *refusé*, pas
+   seulement non notifié. Un ordre que personne ne reçoit n'est pas un ordre.
 
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
+Les trois sont silencieux côté interface et bruyants dans le journal. C'est la
+première chose à vérifier quand « rien ne se passe » :
+[`docs/runbooks/demo.md`](../../docs/runbooks/demo.md).
 
-```bash
-$ npm install -g @nestjs/mau
-$ mau deploy
-```
+**Un ordre naît sur un front montant.** `FaultEpisodeRegistry.observe()`
+renvoie `opened` une fois puis `ongoing` : sans cela, une seule panne ouvrirait
+un ordre à chaque trame.
 
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
+**L'API est fail-closed.** `JwtAuthGuard` + `PermissionsGuard` sont globales,
+et `assertEveryRouteMapped` (`src/rbac/route-coverage.ts`) **refuse le
+démarrage** si une route n'a pas de permission déclarée. Une route ajoutée sans
+droit ne passe pas en production : elle ne démarre pas en local.
 
-## Resources
+**`/tickets` existe encore.** `legacy-tickets.controller.ts` garde l'ancien
+préfixe vivant ; le tableau de bord et le mobile l'appellent encore presque
+partout. Les identifiants de permission restent `ticket:*`, et la passerelle
+émet `ticket:*` **et** `repair-order:*`. Le renommage s'est arrêté à ces
+frontières, volontairement.
 
-Check out a few resources that may come in handy when working with NestJS:
+## Scripts
 
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
+| | |
+|---|---|
+| `npm run start:dev` | développement, rechargement à chaud |
+| `npm run setup` | `.env` + generate + migrate deploy + seed |
+| `npm run build` / `start:prod` | production |
+| `npm run lint:check` · `typecheck` | qualité |
+| `npm test` | unitaires (`*.spec.ts` à côté des sources) |
+| `npm run test:e2e` | e2e — **exige `DATABASE_URL_TEST`**, sinon les suites se sautent elles-mêmes |
 
-## Support
+## Le seed
 
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
+Idempotent, et il sert aussi de script de réinitialisation du mot de passe
+super-admin. Il crée la société par défaut, trois comptes, une zone, la machine
+`walid-01` en **ACTIVE**, un technicien qui lui est affecté, une règle
+d'escalade qui la nomme, et deux boîtiers (un lié, un en stock).
 
-## Stay in touch
-
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
-
-## License
-
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+Variables : `SUPER_ADMIN_EMAIL/PASSWORD`, `CLIENT_ADMIN_EMAIL/PASSWORD`,
+`SEED_TECHNICIAN_EMAIL/PASSWORD`, `DEFAULT_COMPANY_NAME`, `SEED_JETSON_IP`.
