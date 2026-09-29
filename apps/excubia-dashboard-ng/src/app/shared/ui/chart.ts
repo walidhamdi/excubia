@@ -98,6 +98,8 @@ export class ChartView {
           responsive: true,
           maintainAspectRatio: false,
           animation: false,
+          // Separateurs francais sur les axes et les infobulles (250 000, pas 250,000).
+          locale: 'fr-FR',
           normalized: true,
           interaction: { mode: 'index', intersect: false },
           plugins: { legend: { labels: { color: text, boxWidth: 12 } } },
