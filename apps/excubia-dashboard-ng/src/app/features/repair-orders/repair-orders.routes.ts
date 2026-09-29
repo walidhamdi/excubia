@@ -1,10 +1,20 @@
 import type { Routes } from '@angular/router';
 
-/** A LIVRER — remplacer par les routes de la feature. */
+/**
+ * Le detail est une route ENFANT de la liste : il s'affiche en dialogue
+ * au-dessus d'elle, la liste garde son etat (page, filtres, lignes depliees)
+ * et une URL `/repair-orders/:id` reste partageable.
+ */
 export const repairOrdersRoutes: Routes = [
   {
     path: '',
-    data: { title: 'Ordres de réparation' },
-    loadComponent: () => import('@shared/ui/under-construction').then((m) => m.UnderConstruction),
+    loadComponent: () => import('./pages/repair-orders-page/repair-orders-page').then((m) => m.RepairOrdersPage),
+    children: [
+      {
+        path: ':id',
+        title: 'Ordre de réparation — Excubia',
+        loadComponent: () => import('./pages/repair-order-detail/repair-order-detail').then((m) => m.RepairOrderDetail),
+      },
+    ],
   },
 ];
