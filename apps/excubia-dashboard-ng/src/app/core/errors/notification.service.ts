@@ -12,7 +12,7 @@ import { MessageService } from 'primeng/api';
 export class NotificationService {
   private readonly messages = inject(MessageService);
 
-  success(detail: string, summary = 'Succes'): void {
+  success(detail: string, summary = 'Succès'): void {
     this.messages.add({ severity: 'success', summary, detail, life: 4000 });
   }
 

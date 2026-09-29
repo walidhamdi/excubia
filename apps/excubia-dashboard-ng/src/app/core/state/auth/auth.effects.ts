@@ -4,7 +4,6 @@ import { Actions, createEffect, ofType } from '@ngrx/effects';
 import { catchError, exhaustMap, map, of, tap } from 'rxjs';
 import { AuthApiService } from '@core/auth/auth-api.service';
 import { TokenStore } from '@core/tokens/token-store';
-import { NotificationService } from '@core/errors/notification.service';
 import { toApiFailure } from '@core/errors/http-failure.mapper';
 import { RealtimeService } from '@core/realtime/realtime.service';
 import { authActions } from './auth.actions';
@@ -42,15 +41,6 @@ export const redirectAfterLogin$ = createEffect(
     actions$.pipe(
       ofType(authActions.loginSucceeded),
       tap(() => void router.navigate(['/'])),
-    ),
-  { functional: true, dispatch: false },
-);
-
-export const notifyLoginFailure$ = createEffect(
-  (actions$ = inject(Actions), notifications = inject(NotificationService)) =>
-    actions$.pipe(
-      ofType(authActions.loginFailed),
-      tap(({ failure }) => notifications.error(failure.message, 'Connexion refusée')),
     ),
   { functional: true, dispatch: false },
 );

@@ -7,8 +7,8 @@ describe('lockoutSeconds', () => {
     expect(lockoutSeconds({ status: 401, message: 'x' })).toBeNull();
   });
 
-  it('prefere un champ retryAfter explicite', () => {
-    expect(lockoutSeconds({ status: 429, message: 'x', retryAfter: 12.2 } as never)).toBe(13);
+  it('prefere le delai porte par ApiFailure', () => {
+    expect(lockoutSeconds({ status: 429, message: 'x', retryAfterSec: 12.2 })).toBe(13);
   });
 
   it('lit la duree dans le message serveur', () => {

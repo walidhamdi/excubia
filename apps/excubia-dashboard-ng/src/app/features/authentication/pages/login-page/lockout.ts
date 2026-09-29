@@ -3,15 +3,14 @@ import type { ApiFailure } from '@core/models/api-failure.model';
 /**
  * Duree de verrouillage (secondes) d'un echec de connexion, ou `null`.
  *
- * Le corps du 429 porte `retryAfter`, mais `ApiFailure` ne le transporte pas
- * encore : on lit donc d'abord un eventuel champ `retryAfter` (le jour ou le
- * mapper le fournira), puis on retombe sur le nombre du message serveur
+ * `retryAfterSec` vient du corps du 429 (ou de l'en-tete Retry-After) ; a
+ * defaut, on retombe sur le nombre du message serveur
  * (« Reessayez dans 42 seconde(s). »).
  */
 export const lockoutSeconds = (failure: ApiFailure | null): number | null => {
   if (!failure || failure.status !== 429) return null;
-  const explicit = (failure as ApiFailure & { retryAfter?: unknown }).retryAfter;
-  if (typeof explicit === 'number' && Number.isFinite(explicit) && explicit > 0) return Math.ceil(explicit);
+  const explicit = failure.retryAfterSec;
+  if (explicit !== undefined && Number.isFinite(explicit) && explicit > 0) return Math.ceil(explicit);
   const match = /(\d+)\s*seconde/i.exec(failure.message);
   // 429 sans duree lisible : une minute, plutot que de laisser marteler.
   return match ? Number(match[1]) : 60;
