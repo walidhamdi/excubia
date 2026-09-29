@@ -1,23 +1,26 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { ButtonModule } from 'primeng/button';
 import { MessageModule } from 'primeng/message';
-import { ConfirmationService } from 'primeng/api';
-import { ConfirmDialogModule } from 'primeng/confirmdialog';
-import { MachinesFacade } from '../../facades/machines.facade';
+import { InputTextModule } from 'primeng/inputtext';
+import { IconFieldModule } from 'primeng/iconfield';
+import { InputIconModule } from 'primeng/inputicon';
 import { TenantFacade } from '@core/state/tenant/tenant.facade';
 import { PermissionService } from '@core/permissions/permission.service';
+import { PasswordConfirmService } from '@core/auth/password-confirm.service';
+import { LiveMachinesStore } from '@core/realtime/live-machines.store';
+import type { CreateMachineCommand, Machine } from '@domain/machines/machine.model';
+import { PageHeader } from '@shared/ui/page-header';
+import { ErrorState, LoadingState } from '@shared/ui/state-views';
 import { MachineList } from '../../components/machine-list/machine-list';
 import { CreateMachineDialog } from '../../components/create-machine-dialog/create-machine-dialog';
 import { AssignmentDialog } from '../../components/assignment-dialog/assignment-dialog';
-import type { CreateMachineCommand, Machine } from '@domain/machines/machine.model';
+import { MachinesStore } from '../../machines.store';
 
 /**
- * Gestion des machines — composant CONTENEUR.
+ * Parc de machines — composant CONTENEUR.
  *
- * Assemble facades et composants de presentation, sans logique metier propre.
- * Les etats de dialogue sont des signals locaux (purement visuels, sans portee
- * hors de cet ecran) tandis que machines, zones et techniciens viennent du
- * Store — c'est le partage de responsabilite signals / NgRx.
+ * Etats de dialogue en signals locaux ; machines, zones et techniciens via
+ * `MachinesStore` (fourni ici, detruit avec la page).
  */
 @Component({
   selector: 'app-machines-page',
@@ -25,163 +28,175 @@ import type { CreateMachineCommand, Machine } from '@domain/machines/machine.mod
   imports: [
     ButtonModule,
     MessageModule,
-    ConfirmDialogModule,
+    InputTextModule,
+    IconFieldModule,
+    InputIconModule,
+    PageHeader,
+    ErrorState,
+    LoadingState,
     MachineList,
     CreateMachineDialog,
     AssignmentDialog,
   ],
-  providers: [MachinesFacade, ConfirmationService],
+  providers: [MachinesStore],
   styles: `
-    .page-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      margin-bottom: 1.25rem;
+    .toolbar {
+      margin-bottom: 1rem;
     }
-    h1 {
-      font-size: 1.25rem;
-      font-weight: 700;
-      margin: 0;
+    .toolbar p-iconfield,
+    .toolbar input {
+      width: 100%;
+      max-width: 24rem;
     }
-    .subtitle {
-      font-size: 0.8125rem;
-      color: var(--p-text-muted-color);
-      margin-top: 0.25rem;
+    p-message {
+      display: block;
+      margin-bottom: 0.75rem;
     }
   `,
   template: `
-    <header class="page-header">
-      <div>
-        <h1>Machines</h1>
-        <div class="subtitle">
-          {{ facade.machines().length }} machine(s)
-          @if (facade.unlinkedCount() > 0) {
-            · {{ facade.unlinkedCount() }} sans boîtier
-          }
-        </div>
-      </div>
+    <app-page-header title="Machines" [subtitle]="subtitle()">
       <p-button
-        label="Creer une machine"
+        label="Créer une machine"
         icon="pi pi-plus"
         [disabled]="!canCreate() || tenant.requiresCompanySelection()"
         (onClick)="openCreate()"
       />
-    </header>
+    </app-page-header>
 
-    @if (tenant.requiresCompanySelection()) {
+    @if (tenant.requiresCompanySelection() && canCreate()) {
       <p-message
         severity="warn"
-        text="Selectionnez une societe dans l'en-tete pour pouvoir creer une machine."
-        styleClass="w-full"
+        text="Sélectionnez une société dans l'en-tête pour pouvoir créer une machine."
       />
     }
 
-    <app-machine-list
-      [groups]="facade.groups()"
-      [canAssign]="canAssign()"
-      [canDelete]="canDelete()"
-      (assignmentRequested)="openAssignment($event)"
-      (deleteRequested)="confirmDelete($event)"
-    />
+    <div class="toolbar">
+      <p-iconfield>
+        <p-inputicon styleClass="pi pi-search" />
+        <input
+          pInputText
+          type="search"
+          placeholder="Nom, matricule, zone, boîtier…"
+          aria-label="Rechercher une machine"
+          [value]="store.search()"
+          (input)="store.setSearch($any($event.target).value)"
+        />
+      </p-iconfield>
+    </div>
+
+    @if (store.loading()) {
+      <app-loading-state [rows]="5" />
+    } @else if (store.loadFailure() && store.total() === 0) {
+      <app-error-state [message]="store.loadFailure()!.message" (retry)="store.retry()" />
+    } @else {
+      <app-machine-list
+        [groups]="store.groups()"
+        [canAssign]="canAssign()"
+        [canDelete]="canDelete()"
+        [emptyMessage]="emptyMessage()"
+        (assignmentRequested)="assignmentMachineId.set($event.id)"
+        (deleteRequested)="confirmDelete($event)"
+      />
+    }
 
     <app-create-machine-dialog
       [visible]="createDialogOpen()"
-      [zones]="facade.assignableZones()"
-      [saving]="facade.saving()"
-      [created]="facade.lastCreated()"
-      [failureMessage]="facade.failure()?.message ?? null"
+      [zones]="store.zones()"
+      [saving]="store.saving()"
+      [created]="store.lastCreated()"
+      [failureMessage]="store.failure()?.message ?? null"
       (submitted)="create($event)"
       (close)="closeCreateDialog()"
     />
 
     <app-assignment-dialog
       [machine]="assignmentTarget()"
-      [zones]="facade.assignableZones()"
-      [technicians]="facade.assignableTechnicians()"
+      [zones]="store.zones()"
+      [technicians]="store.technicians()"
+      [saving]="store.saving()"
+      [canBindZone]="canBindZone()"
+      [canAssignTechnician]="canAssignTechnician()"
       (zoneSelected)="assignZone($event)"
       (technicianAssigned)="assignTechnician($event)"
       (technicianUnassigned)="unassignTechnician($event)"
       (close)="assignmentMachineId.set(null)"
     />
-
-    <p-confirmDialog />
   `,
 })
 export class MachinesPage {
-  protected readonly facade = inject(MachinesFacade);
+  protected readonly store = inject(MachinesStore);
   protected readonly tenant = inject(TenantFacade);
-  private readonly confirmation = inject(ConfirmationService);
+  private readonly live = inject(LiveMachinesStore);
+  private readonly passwordConfirm = inject(PasswordConfirmService);
 
   private readonly permissions = inject(PermissionService);
   protected readonly canCreate = this.permissions.can('machine:create');
   protected readonly canDelete = this.permissions.can('machine:delete');
-  private readonly canBindZone = this.permissions.can('machine:bind-zone');
-  private readonly canAssignTechnician = this.permissions.can('machine:assign-technician');
+  protected readonly canBindZone = this.permissions.can('machine:bind-zone');
+  protected readonly canAssignTechnician = this.permissions.can('machine:assign-technician');
   /** Le dialogue couvre zone ET techniciens : l'un des deux droits suffit a l'ouvrir. */
   protected readonly canAssign = computed(() => this.canBindZone() || this.canAssignTechnician());
-  protected readonly createDialogOpen = signal(false);
 
+  protected readonly createDialogOpen = signal(false);
   /**
-   * On conserve l'ID, pas l'objet : la machine affichee reste ainsi celle du
-   * Store, et se reactualise apres une affectation ou un evenement temps reel
-   * sans qu'on ait a resynchroniser une copie locale.
+   * L'ID et non l'objet : la machine affichee reste celle du store temps reel,
+   * a jour apres une affectation ou un evenement socket.
    */
   protected readonly assignmentMachineId = signal<string | null>(null);
-
   protected readonly assignmentTarget = computed<Machine | null>(() => {
     const id = this.assignmentMachineId();
-    return id ? (this.facade.machines().find((machine) => machine.id === id) ?? null) : null;
+    return id ? this.live.machine(id)() : null;
   });
 
-  constructor() {
-    this.facade.load();
-    // Le dialogue reste ouvert apres succes pour presenter le matricule.
-    effect(() => {
-      if (this.facade.lastCreated()) this.createDialogOpen.set(true);
-    });
-  }
+  protected readonly subtitle = computed(() => {
+    const total = this.store.total();
+    const unlinked = this.store.unlinkedCount();
+    const shown = this.store.search() ? ` · ${this.store.filteredCount()} affichée(s)` : '';
+    return `${total} machine(s)${unlinked > 0 ? ` · ${unlinked} sans boîtier` : ''}${shown}`;
+  });
+
+  protected readonly emptyMessage = computed(() =>
+    this.store.search()
+      ? 'Aucune machine ne correspond à la recherche.'
+      : 'Aucune machine. Créez-en une pour obtenir son matricule.',
+  );
 
   protected openCreate(): void {
-    this.facade.closeCreateDialog();
+    this.store.clearCreated();
     this.createDialogOpen.set(true);
   }
 
   protected closeCreateDialog(): void {
     this.createDialogOpen.set(false);
-    this.facade.closeCreateDialog();
+    this.store.clearCreated();
   }
 
-  protected create(command: Omit<CreateMachineCommand, 'companyId'>): void {
-    this.facade.create({ ...command, companyId: this.tenant.targetCompanyId() });
+  /** Le dialogue reste ouvert apres succes : il presente alors le matricule. */
+  protected async create(command: Omit<CreateMachineCommand, 'companyId'>): Promise<void> {
+    await this.store.create({ ...command, companyId: this.tenant.targetCompanyId() });
   }
 
-  protected openAssignment(machine: Machine): void {
-    this.assignmentMachineId.set(machine.id);
-  }
-
-  protected assignZone(zoneId: string | null): void {
+  protected async assignZone(zoneId: string | null): Promise<void> {
     const machineId = this.assignmentMachineId();
-    if (machineId) this.facade.assignZone({ machineId, zoneId });
+    if (machineId) await this.store.assignZone({ machineId, zoneId });
   }
 
-  protected assignTechnician(technicianId: string): void {
+  protected async assignTechnician(technicianId: string): Promise<void> {
     const machineId = this.assignmentMachineId();
-    if (machineId) this.facade.assignTechnician({ machineId, technicianId });
+    if (machineId) await this.store.assignTechnician({ machineId, technicianId });
   }
 
-  protected unassignTechnician(technicianId: string): void {
+  protected async unassignTechnician(technicianId: string): Promise<void> {
     const machineId = this.assignmentMachineId();
-    if (machineId) this.facade.unassignTechnician({ machineId, technicianId });
+    if (machineId) await this.store.unassignTechnician({ machineId, technicianId });
   }
 
-  protected confirmDelete(machine: Machine): void {
-    this.confirmation.confirm({
-      header: 'Supprimer la machine',
-      message: `"${machine.name}" sera supprimee definitivement, avec ses evenements et ses ordres de reparation.`,
-      acceptLabel: 'Supprimer',
-      rejectLabel: 'Annuler',
-      acceptButtonStyleClass: 'p-button-danger',
-      accept: () => this.facade.remove(machine.id),
+  protected async confirmDelete(machine: Machine): Promise<void> {
+    const confirmed = await this.passwordConfirm.ask({
+      title: 'Supprimer la machine',
+      message: `« ${machine.name} » sera supprimée définitivement, avec ses événements et ses ordres de réparation.`,
+      confirmLabel: 'Supprimer',
     });
+    if (confirmed) await this.store.remove(machine.id);
   }
 }

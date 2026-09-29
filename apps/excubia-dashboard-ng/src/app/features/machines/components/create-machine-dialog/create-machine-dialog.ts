@@ -1,4 +1,13 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, output } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  effect,
+  inject,
+  input,
+  output,
+  untracked,
+} from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { DialogModule } from 'primeng/dialog';
 import { ButtonModule } from 'primeng/button';
@@ -19,7 +28,14 @@ import type { Zone } from '@domain/zones/zone.model';
 @Component({
   selector: 'app-create-machine-dialog',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [ReactiveFormsModule, DialogModule, ButtonModule, InputTextModule, SelectModule, MessageModule],
+  imports: [
+    ReactiveFormsModule,
+    DialogModule,
+    ButtonModule,
+    InputTextModule,
+    SelectModule,
+    MessageModule,
+  ],
   styles: `
     .field {
       display: flex;
@@ -35,6 +51,11 @@ import type { Zone } from '@domain/zones/zone.model';
       display: grid;
       grid-template-columns: 1fr 1fr;
       gap: 0.75rem;
+    }
+    @media (max-width: 480px) {
+      .grid-2 {
+        grid-template-columns: 1fr;
+      }
     }
     .hint {
       font-size: 0.75rem;
@@ -72,7 +93,8 @@ import type { Zone } from '@domain/zones/zone.model';
       [modal]="true"
       [draggable]="false"
       [style]="{ width: '30rem' }"
-      [header]="created() ? 'Machine creee' : 'Creer une machine'"
+      [breakpoints]="{ '575px': '95vw' }"
+      [header]="created() ? 'Machine créée' : 'Créer une machine'"
     >
       @if (created(); as machine) {
         <p>
@@ -91,13 +113,18 @@ import type { Zone } from '@domain/zones/zone.model';
             [outlined]="true"
             (onClick)="copyMatricule(machine)"
           />
-          <p-button label="Termine" (onClick)="close.emit()" />
+          <p-button label="Terminé" (onClick)="close.emit()" />
         </div>
       } @else {
         <form [formGroup]="form" (ngSubmit)="submit()">
           <div class="field">
             <label for="machineName">Nom de la machine</label>
-            <input pInputText id="machineName" formControlName="name" placeholder="KOMAX Kappa 320 - L3" />
+            <input
+              pInputText
+              id="machineName"
+              formControlName="name"
+              placeholder="KOMAX Kappa 320 - L3"
+            />
           </div>
 
           <div class="grid-2">
@@ -120,7 +147,7 @@ import type { Zone } from '@domain/zones/zone.model';
                 [options]="zoneOptions()"
                 optionLabel="name"
                 optionValue="id"
-                placeholder="Non assignee"
+                placeholder="Non assignée"
                 [showClear]="true"
                 appendTo="body"
               />
@@ -132,8 +159,8 @@ import type { Zone } from '@domain/zones/zone.model';
           </div>
 
           <div class="hint">
-            Seules les zones de la societe concernee sont proposees — le serveur refuse toute autre
-            zone. Le matricule est genere par le serveur et affiche apres creation.
+            Seules les zones de la société concernée sont proposées — le serveur refuse toute autre
+            zone. Le matricule est généré par le serveur et affiché après création.
           </div>
 
           @if (failureMessage(); as message) {
@@ -141,10 +168,15 @@ import type { Zone } from '@domain/zones/zone.model';
           }
 
           <div class="footer">
-            <p-button label="Annuler" severity="secondary" [outlined]="true" (onClick)="close.emit()" />
+            <p-button
+              label="Annuler"
+              severity="secondary"
+              [outlined]="true"
+              (onClick)="close.emit()"
+            />
             <p-button
               type="submit"
-              label="Creer"
+              label="Créer"
               [loading]="saving()"
               [disabled]="form.invalid || saving()"
             />
@@ -175,6 +207,13 @@ export class CreateMachineDialog {
     line: [''],
     zoneId: [null as string | null],
   });
+
+  constructor() {
+    // Creation acceptee : le formulaire repart vierge pour la suivante.
+    effect(() => {
+      if (this.created()) untracked(() => this.form.reset());
+    });
+  }
 
   protected onVisibleChange(visible: boolean): void {
     if (!visible) this.close.emit();
