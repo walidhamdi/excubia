@@ -21,7 +21,7 @@ import type { CompanyRef } from '@core/models/company-ref.model';
       (ngModelChange)="selected.emit($event)"
       optionLabel="name"
       optionValue="id"
-      placeholder="Toutes les societes"
+      placeholder="Toutes les sociétés"
       [showClear]="true"
       appendTo="body"
       [style]="{ minWidth: '14rem' }"

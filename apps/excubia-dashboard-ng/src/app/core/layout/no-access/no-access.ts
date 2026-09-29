@@ -5,7 +5,7 @@ import { ChangeDetectionStrategy, Component } from '@angular/core';
   selector: 'app-no-access',
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <h1>Aucune section disponible</h1>
+    <h1 tabindex="-1">Aucune section disponible</h1>
     <p>Votre rôle ne donne encore accès à aucune section. Contactez votre administrateur.</p>
   `,
 })
