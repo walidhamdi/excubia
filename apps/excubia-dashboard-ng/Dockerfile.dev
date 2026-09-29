@@ -32,7 +32,7 @@ COPY docker-bashrc.dev.sh /root/.bashrc
 COPY docker-entrypoint.dev.sh /usr/local/bin/docker-entrypoint.dev.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.dev.sh
 
-EXPOSE 4200
+EXPOSE 4201
 
 # L'entrypoint installe les dependances si le volume est vide, PUIS passe la
 # main a la commande du compose (`sleep infinity`) : quand vous entrez dans le

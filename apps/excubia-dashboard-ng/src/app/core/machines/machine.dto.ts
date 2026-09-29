@@ -9,13 +9,23 @@ export interface MachineDto {
   readonly zone: string;
   readonly status: MachineStatus;
   readonly matricule: string;
-  readonly lastKnownIp: string | null;
+  /** Boitier branche sur la machine (relation 1-1), absent s'il n'y en a aucun. */
+  readonly jetson?: JetsonOnMachineDto | null;
   readonly companyId: string;
   readonly zoneId: string | null;
   readonly assignedZone?: { readonly id: string; readonly name: string } | null;
   readonly technicians?: readonly {
     readonly technician: { readonly id: string; readonly name: string; readonly email: string };
   }[];
+}
+
+/** `JETSON_ON_MACHINE` cote serveur (machines/machine-view.ts), `online` ajoute par le registre. */
+export interface JetsonOnMachineDto {
+  readonly id: string;
+  readonly matricule: string;
+  readonly label: string | null;
+  readonly lastKnownIp: string | null;
+  readonly online?: boolean;
 }
 
 export interface AssignedTechnicianDto {

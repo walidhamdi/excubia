@@ -12,7 +12,9 @@ export const authActions = createActionGroup({
   source: 'Auth',
   events: {
     'Login Submitted': props<{ email: string; password: string }>(),
-    'Login Succeeded': props<{ token: string; user: AuthenticatedUser }>(),
+    // Aucun jeton ici : ecrits par l'effect AVANT l'emission, ils ne transitent
+    // jamais par le Store (ni, donc, par les Devtools).
+    'Login Succeeded': props<{ user: AuthenticatedUser }>(),
     'Login Failed': props<{ failure: ApiFailure }>(),
 
     'Session Restore Requested': emptyProps(),

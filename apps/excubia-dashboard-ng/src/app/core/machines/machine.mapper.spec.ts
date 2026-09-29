@@ -11,20 +11,32 @@ const baseDto: MachineDto = {
   zone: 'Atelier Demo',
   status: 'OFF',
   matricule: '68b65bf5-0535-441a-8a63-adae2fd2cec5',
-  lastKnownIp: null,
   companyId: 'company-a',
   zoneId: null,
 };
 
 describe('toMachine', () => {
-  it('derive isLinked de la presence d une adresse IP', () => {
-    // Absence d'adresse = aucun Jetson ne s'est enrole sur ce matricule. La
-    // notion metier est nommee, plutot que laissee a l'interpretation des vues.
-    expect(toMachine(baseDto).jetson).toEqual({ lastKnownIp: null, isLinked: false });
-    expect(toMachine({ ...baseDto, lastKnownIp: '192.168.1.30' }).jetson).toEqual({
+  it('n expose aucun boitier quand la relation est absente ou nulle', () => {
+    // Le boitier n'est plus un champ de la machine mais une relation : une
+    // machine sans boitier branche n'a pas de `jetson`, pas un objet vide.
+    expect(toMachine(baseDto).jetson).toBeNull();
+    expect(toMachine({ ...baseDto, jetson: null }).jetson).toBeNull();
+  });
+
+  it('reprend le boitier branche, libelle par defaut sur son matricule', () => {
+    const jetson = { id: 'j1', matricule: 'JX-01', label: null, lastKnownIp: '192.168.1.30', online: true };
+    expect(toMachine({ ...baseDto, jetson }).jetson).toEqual({
+      id: 'j1',
+      matricule: 'JX-01',
+      label: 'JX-01',
       lastKnownIp: '192.168.1.30',
-      isLinked: true,
+      online: true,
     });
+  });
+
+  it('ne declare pas en ligne un boitier dont la presence est inconnue', () => {
+    const jetson = { id: 'j1', matricule: 'JX-01', label: 'Presse 7', lastKnownIp: null };
+    expect(toMachine({ ...baseDto, jetson }).jetson?.online).toBe(false);
   });
 
   it('remplace le libelle texte par la reference de zone', () => {

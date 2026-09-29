@@ -56,14 +56,14 @@ import type { CreateMachineCommand, Machine } from '@core/machines/machine.model
         <div class="subtitle">
           {{ facade.machines().length }} machine(s)
           @if (facade.unlinkedCount() > 0) {
-            · {{ facade.unlinkedCount() }} en attente de Jetson
+            · {{ facade.unlinkedCount() }} sans boîtier
           }
         </div>
       </div>
       <p-button
         label="Creer une machine"
         icon="pi pi-plus"
-        [disabled]="!canManage() || tenant.requiresCompanySelection()"
+        [disabled]="!canCreate() || tenant.requiresCompanySelection()"
         (onClick)="openCreate()"
       />
     </header>
@@ -78,7 +78,8 @@ import type { CreateMachineCommand, Machine } from '@core/machines/machine.model
 
     <app-machine-list
       [groups]="facade.groups()"
-      [canManage]="canManage()"
+      [canAssign]="canAssign()"
+      [canDelete]="canDelete()"
       (assignmentRequested)="openAssignment($event)"
       (deleteRequested)="confirmDelete($event)"
     />
@@ -111,7 +112,13 @@ export class MachinesPage {
   protected readonly tenant = inject(TenantFacade);
   private readonly confirmation = inject(ConfirmationService);
 
-  protected readonly canManage = inject(PermissionService).can('machine:manage');
+  private readonly permissions = inject(PermissionService);
+  protected readonly canCreate = this.permissions.can('machine:create');
+  protected readonly canDelete = this.permissions.can('machine:delete');
+  private readonly canBindZone = this.permissions.can('machine:bind-zone');
+  private readonly canAssignTechnician = this.permissions.can('machine:assign-technician');
+  /** Le dialogue couvre zone ET techniciens : l'un des deux droits suffit a l'ouvrir. */
+  protected readonly canAssign = computed(() => this.canBindZone() || this.canAssignTechnician());
   protected readonly createDialogOpen = signal(false);
 
   /**

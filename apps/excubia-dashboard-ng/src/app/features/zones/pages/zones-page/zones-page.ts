@@ -55,7 +55,7 @@ import type { Zone } from '@core/zones/zone.model';
       <p-button
         label="Ajouter une zone"
         icon="pi pi-plus"
-        [disabled]="!canManage() || tenant.requiresCompanySelection()"
+        [disabled]="!canCreate() || tenant.requiresCompanySelection()"
         (onClick)="openCreate()"
       />
     </header>
@@ -87,7 +87,7 @@ import type { Zone } from '@core/zones/zone.model';
           <td>{{ zone.machineCount }}</td>
           <td>
             <div class="actions">
-              @if (canManage()) {
+              @if (canRename()) {
                 <p-button
                   label="Renommer"
                   severity="secondary"
@@ -95,6 +95,8 @@ import type { Zone } from '@core/zones/zone.model';
                   size="small"
                   (onClick)="openRename(zone)"
                 />
+              }
+              @if (canDelete()) {
                 <p-button
                   icon="pi pi-trash"
                   severity="danger"
@@ -131,7 +133,10 @@ export class ZonesPage {
   protected readonly tenant = inject(TenantFacade);
   private readonly confirmation = inject(ConfirmationService);
 
-  protected readonly canManage = inject(PermissionService).can('zone:manage');
+  private readonly permissions = inject(PermissionService);
+  protected readonly canCreate = this.permissions.can('zone:create');
+  protected readonly canRename = this.permissions.can('zone:update');
+  protected readonly canDelete = this.permissions.can('zone:delete');
 
   protected readonly editorOpen = signal(false);
   protected readonly editedZone = signal<Zone | null>(null);

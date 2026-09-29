@@ -1,6 +1,6 @@
 import type { Routes } from '@angular/router';
 import { anonymousGuard, authGuard } from '@core/guards/auth.guard';
-import { requireCapability } from '@core/guards/capability.guard';
+import { firstAllowedSection, requirePermission } from '@core/guards/permission.guard';
 
 /**
  * Chaque feature est chargee paresseusement : le bundle initial ne contient
@@ -19,25 +19,30 @@ export const routes: Routes = [
     canActivate: [authGuard],
     loadComponent: () => import('@core/layout/shell/shell').then((m) => m.Shell),
     children: [
-      { path: '', pathMatch: 'full', redirectTo: 'machines' },
+      // Pas de page d'accueil figee : un role sans `machine:read` bouclerait.
+      { path: '', pathMatch: 'full', redirectTo: () => firstAllowedSection() },
+      {
+        path: 'no-access',
+        loadComponent: () => import('@core/layout/no-access/no-access').then((m) => m.NoAccess),
+      },
       {
         path: 'companies',
-        canActivate: [requireCapability('company:read')],
+        canActivate: [requirePermission('company:read')],
         loadChildren: () => import('@features/companies/companies.routes').then((m) => m.companiesRoutes),
       },
       {
         path: 'zones',
-        canActivate: [requireCapability('zone:read')],
+        canActivate: [requirePermission('zone:read')],
         loadChildren: () => import('@features/zones/zones.routes').then((m) => m.zonesRoutes),
       },
       {
         path: 'machines',
-        canActivate: [requireCapability('machine:read')],
+        canActivate: [requirePermission('machine:read')],
         loadChildren: () => import('@features/machines/machines.routes').then((m) => m.machinesRoutes),
       },
       {
         path: 'staff',
-        canActivate: [requireCapability('staff:read')],
+        canActivate: [requirePermission('user:read')],
         loadChildren: () => import('@features/staff/staff.routes').then((m) => m.staffRoutes),
       },
     ],

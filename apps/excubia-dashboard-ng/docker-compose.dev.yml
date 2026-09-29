@@ -10,7 +10,7 @@
 #   docker exec -it excubia-frontend-ng bash
 #     ng serve
 #
-#   Ouvrir http://localhost:4200   → Ctrl+C dans le shell pour arreter.
+#   Ouvrir http://localhost:4201   → Ctrl+C dans le shell pour arreter.
 #   docker compose -f docker-compose.dev.yml down            # arreter, liberer le port
 #
 # Comptez ~1 a 3 min au TOUT premier `up` (npm ci, visible dans les logs) ;
@@ -18,11 +18,10 @@
 #
 # Node 24 et non 20 : Angular 21 exige >= 20.19 / 22.12 / 24.
 #
-# En developpement le bundle utilise environment.ts, qui cible l'API en ABSOLU
-# sur http://localhost:3001. C'est le NAVIGATEUR qui appelle l'API, pas le
-# conteneur : le backend doit donc tourner sur l'hote, aucun cablage
-# inter-conteneurs n'est necessaire. (Le reverse proxy nginx ne concerne que
-# la variante de production.)
+# En developpement le bundle cible `/api` (origine relative) et `ng serve`
+# relaie vers le backend (proxy.conf.mjs). C'est donc le CONTENEUR qui joint
+# l'API : API_PROXY_TARGET pointe sur le backend reste sur l'hote, via
+# host.docker.internal (declare ci-dessous pour Linux).
 # ============================================================================
 
 services:
@@ -39,7 +38,7 @@ services:
     # Le conteneur reste up ; `ng serve` ne demarre PAS tout seul — vous le
     # lancez depuis `docker exec -it excubia-frontend-ng bash`.
     #
-    # Dans ce shell, `ng serve` est cable sur --host 0.0.0.0 --port 4200 (voir
+    # Dans ce shell, `ng serve` est cable sur --host 0.0.0.0 --port 4201 (voir
     # Dockerfile.dev) : sans cela le serveur n'ecouterait que la loopback DU
     # CONTENEUR et la redirection de port ne verrait rien.
     command: sleep infinity
@@ -54,7 +53,12 @@ services:
       - frontend_ng_node_modules:/app/node_modules
 
     ports:
-      - "${FRONTEND_NG_DEV_PORT:-4200}:4200"
+      - "${FRONTEND_NG_DEV_PORT:-4201}:4201"
+
+    environment:
+      API_PROXY_TARGET: ${API_PROXY_TARGET:-http://host.docker.internal:3001}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
 
     # Pas de healthcheck : rien n'ecoute tant que vous n'avez pas lance
     # `ng serve`, le conteneur serait donc marque unhealthy en permanence.

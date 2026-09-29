@@ -11,14 +11,21 @@ import { Injectable } from '@angular/core';
 @Injectable({ providedIn: 'root', useFactory: () => new LocalStorageTokenStore() })
 export abstract class TokenStore {
   abstract read(): string | null;
-  abstract write(token: string): void;
+  /**
+   * Ecrit l'access token et, s'il est fourni, le refresh token. Un refresh
+   * absent n'efface PAS celui qu'on a : le perdre deconnecterait au bout de
+   * 15 minutes.
+   */
+  abstract write(token: string, refreshToken?: string | null): void;
+  abstract readRefresh(): string | null;
   abstract clear(): void;
 }
 
 const STORAGE_KEY = 'excubia_token';
+const REFRESH_KEY = 'excubia_refresh';
 
 /**
- * Implementation par defaut. La cle est partagee avec le dashboard React tant
+ * Implementation par defaut. Les cles sont partagees avec le dashboard React tant
  * que les deux applications coexistent : une session ouverte dans l'une reste
  * valable dans l'autre pendant la migration.
  */
@@ -28,11 +35,17 @@ export class LocalStorageTokenStore extends TokenStore {
     return localStorage.getItem(STORAGE_KEY);
   }
 
-  write(token: string): void {
+  write(token: string, refreshToken?: string | null): void {
     localStorage.setItem(STORAGE_KEY, token);
+    if (refreshToken) localStorage.setItem(REFRESH_KEY, refreshToken);
+  }
+
+  readRefresh(): string | null {
+    return localStorage.getItem(REFRESH_KEY);
   }
 
   clear(): void {
     localStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem(REFRESH_KEY);
   }
 }

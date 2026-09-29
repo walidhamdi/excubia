@@ -10,7 +10,7 @@
 ng() {
   if [ "$1" = "serve" ]; then
     shift
-    command ng serve --host 0.0.0.0 --port 4200 "$@"
+    command ng serve --host 0.0.0.0 --port 4201 "$@"
   else
     command ng "$@"
   fi
@@ -20,12 +20,12 @@ cat <<'BANNER'
 
   excubia-dashboard-ng — conteneur de developpement
 
-    ng serve     demarre le serveur   (cable sur --host 0.0.0.0 --port 4200 :
+    ng serve     demarre le serveur   (cable sur --host 0.0.0.0 --port 4201 :
                                        sans cela la redirection de port ne
                                        verrait rien depuis votre navigateur)
     ng build     build de production
     npm test     tests unitaires (Vitest)
 
-  Puis ouvrir http://localhost:4200 — Ctrl+C ici pour arreter le serveur.
+  Puis ouvrir http://localhost:4201 — Ctrl+C ici pour arreter le serveur.
 
 BANNER

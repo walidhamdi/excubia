@@ -104,10 +104,13 @@ const STATUS_SEVERITY: Readonly<Record<MachineStatus, 'success' | 'warn' | 'dang
               </div>
               <div class="machine__badges">
                 <p-tag [value]="machine.status" [severity]="statusSeverity(machine)" />
-                @if (machine.jetson.isLinked) {
-                  <p-tag [value]="'Jetson ' + machine.jetson.lastKnownIp" severity="info" />
+                @if (machine.jetson; as jetson) {
+                  <p-tag
+                    [value]="'Boîtier ' + jetson.label + (jetson.online ? ' · en ligne' : ' · hors ligne')"
+                    [severity]="jetson.online ? 'info' : 'secondary'"
+                  />
                 } @else {
-                  <p-tag value="Non liee — matricule a flasher" severity="warn" />
+                  <p-tag value="Aucun boîtier branché" severity="warn" />
                 }
                 @if (machine.technicians.length > 0) {
                   <p-tag [value]="machine.technicians.length + ' technicien(s)'" severity="success" />
@@ -117,7 +120,7 @@ const STATUS_SEVERITY: Readonly<Record<MachineStatus, 'success' | 'warn' | 'dang
             </div>
 
             <div class="machine__actions">
-              @if (canManage()) {
+              @if (canAssign()) {
                 <p-button
                   label="Zone & techniciens"
                   icon="pi pi-map-marker"
@@ -126,6 +129,8 @@ const STATUS_SEVERITY: Readonly<Record<MachineStatus, 'success' | 'warn' | 'dang
                   size="small"
                   (onClick)="assignmentRequested.emit(machine)"
                 />
+              }
+              @if (canDelete()) {
                 <p-button
                   icon="pi pi-trash"
                   severity="danger"
@@ -145,7 +150,8 @@ const STATUS_SEVERITY: Readonly<Record<MachineStatus, 'success' | 'warn' | 'dang
 })
 export class MachineList {
   readonly groups = input.required<readonly MachineGroup[]>();
-  readonly canManage = input<boolean>(false);
+  readonly canAssign = input<boolean>(false);
+  readonly canDelete = input<boolean>(false);
 
   readonly assignmentRequested = output<Machine>();
   readonly deleteRequested = output<Machine>();

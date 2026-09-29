@@ -76,11 +76,11 @@ import type { Zone } from '@core/zones/zone.model';
     >
       @if (created(); as machine) {
         <p>
-          <strong>{{ machine.name }}</strong> a ete creee. Elle restera « non liee » tant qu'aucun
-          Jetson ne se sera enrole avec ce matricule.
+          <strong>{{ machine.name }}</strong> a été créée. Elle ne recevra de mesures qu'une fois un
+          boîtier branché dessus, depuis la flotte de boîtiers.
         </p>
         <div class="matricule-box">
-          <div class="matricule-box__label">MATRICULE — A FLASHER SUR LE JETSON</div>
+          <div class="matricule-box__label">MATRICULE DE LA MACHINE</div>
           <div class="matricule-box__value">{{ machine.matricule }}</div>
         </div>
         <div class="footer">

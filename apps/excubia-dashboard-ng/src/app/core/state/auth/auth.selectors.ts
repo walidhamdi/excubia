@@ -22,3 +22,8 @@ export const selectIsSuperAdmin = createSelector(selectCurrentRole, (role) => ro
  * que je pilote" (cf. le slice tenant).
  */
 export const selectOwnCompany = createSelector(selectUser, (user) => user?.company ?? null);
+
+const NO_PERMISSIONS: readonly string[] = [];
+
+/** Permissions accordees par le serveur ; liste vide hors session. */
+export const selectPermissions = createSelector(selectUser, (user) => user?.permissions ?? NO_PERMISSIONS);

@@ -19,10 +19,16 @@ export const toMachine = (dto: MachineDto): Machine => ({
   companyId: dto.companyId,
   zone: dto.assignedZone ? { id: dto.assignedZone.id, name: dto.assignedZone.name } : null,
   technicians: (dto.technicians ?? []).map((row) => row.technician),
-  jetson: {
-    lastKnownIp: dto.lastKnownIp,
-    isLinked: dto.lastKnownIp !== null,
-  },
+  jetson: dto.jetson
+    ? {
+        id: dto.jetson.id,
+        matricule: dto.jetson.matricule,
+        label: dto.jetson.label || dto.jetson.matricule,
+        lastKnownIp: dto.jetson.lastKnownIp,
+        // Absent = le serveur n'a pas su statuer : on n'affiche pas "en ligne".
+        online: dto.jetson.online ?? false,
+      }
+    : null,
 });
 
 export const toAssignedTechnician = (dto: AssignedTechnicianDto): AssignedTechnician => ({

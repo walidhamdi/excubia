@@ -102,7 +102,7 @@ L'API porte des cicatrices que le domaine ne doit pas hériter :
 
 ```bash
 nvm use            # Node 24 (.nvmrc) — Angular 21 exige ≥ 20.19 / 22.12 / 24
-npm start          # dev server sur :4200
+npm start          # dev server sur :4201 (proxy /api et /socket.io → :3001)
 npm run build      # build de production → dist/excubia-dashboard-ng/browser/
 npm test           # Vitest
 ```

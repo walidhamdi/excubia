@@ -5,8 +5,12 @@ import { catchError, switchMap, throwError } from 'rxjs';
 import { TokenRefreshStrategy } from '@core/tokens/token-refresh.strategy';
 import { authActions } from '@core/state/auth/auth.actions';
 
-/** Un 401 sur le login est un mauvais mot de passe, pas une session perdue. */
-const isLogin = (url: string): boolean => url.includes('/auth/login');
+/**
+ * Un 401 sur le login est un mauvais mot de passe, pas une session perdue ; un
+ * 401 sur le refresh est traite par la strategie elle-meme (sinon : boucle).
+ */
+const isAuthEndpoint = (url: string): boolean =>
+  url.includes('/auth/login') || url.includes('/auth/refresh');
 
 /**
  * Traite les 401 a un seul endroit.
@@ -14,7 +18,7 @@ const isLogin = (url: string): boolean => url.includes('/auth/login');
  * Sans cela, chaque feature devrait deviner qu'un 401 signifie "session
  * morte" et declencher sa propre deconnexion — avec autant de chances de
  * diverger. Ici : on tente la strategie de rafraichissement, et si elle ne
- * peut rien (cas actuel, l'API n'a pas de refresh), on emet une seule action
+ * peut rien (pas de refresh token, ou refresh refuse), on emet une seule action
  * de fin de session.
  *
  * Les autres statuts sont laisses remonter tels quels : c'est aux effects de
@@ -31,7 +35,7 @@ export const errorInterceptor: HttpInterceptorFn = (request, next) => {
         error !== null &&
         'status' in error &&
         (error as { status: number }).status === 401 &&
-        !isLogin(request.url);
+        !isAuthEndpoint(request.url);
 
       if (!isExpiredSession) return throwError(() => error);
 

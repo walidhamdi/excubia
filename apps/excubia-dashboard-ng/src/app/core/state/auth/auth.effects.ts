@@ -13,29 +13,28 @@ import { authActions } from './auth.actions';
  * `exhaustMap` sur la soumission du login : un double-clic ne doit pas lancer
  * deux authentifications concurrentes dont la seconde ecraserait la premiere.
  * Les soumissions suivantes sont ignorees tant que la premiere est en vol.
+ *
+ * Les jetons sont ecrits ICI, avant l'emission de `loginSucceeded` — et non
+ * dans un effect qui reagirait a l'action. Les effects abonnes a
+ * `loginSucceeded` (ouverture du socket, chargement des societes) s'executent
+ * dans l'ordre alphabetique de leurs noms d'export : l'ancien `persistToken$`
+ * passait APRES `connectRealtime$`, qui ne trouvait donc aucun jeton et
+ * n'ouvrait jamais le socket avant un rechargement de page. Seule autre
+ * ecriture : la rotation, dans `RefreshTokenStrategy`.
  */
 export const login$ = createEffect(
-  (actions$ = inject(Actions), api = inject(AuthApiService)) =>
+  (actions$ = inject(Actions), api = inject(AuthApiService), tokens = inject(TokenStore)) =>
     actions$.pipe(
       ofType(authActions.loginSubmitted),
       exhaustMap(({ email, password }) =>
         api.login({ email, password }).pipe(
-          map(({ token, user }) => authActions.loginSucceeded({ token, user })),
+          tap(({ token, refreshToken }) => tokens.write(token, refreshToken)),
+          map(({ user }) => authActions.loginSucceeded({ user })),
           catchError((error: unknown) => of(authActions.loginFailed({ failure: toApiFailure(error) }))),
         ),
       ),
     ),
   { functional: true },
-);
-
-/** Le jeton est ecrit ici, et nulle part ailleurs : une seule ecriture possible. */
-export const persistToken$ = createEffect(
-  (actions$ = inject(Actions), tokens = inject(TokenStore)) =>
-    actions$.pipe(
-      ofType(authActions.loginSucceeded),
-      tap(({ token }) => tokens.write(token)),
-    ),
-  { functional: true, dispatch: false },
 );
 
 export const redirectAfterLogin$ = createEffect(
@@ -51,7 +50,7 @@ export const notifyLoginFailure$ = createEffect(
   (actions$ = inject(Actions), notifications = inject(NotificationService)) =>
     actions$.pipe(
       ofType(authActions.loginFailed),
-      tap(({ failure }) => notifications.error(failure.message, 'Connexion refusee')),
+      tap(({ failure }) => notifications.error(failure.message, 'Connexion refusée')),
     ),
   { functional: true, dispatch: false },
 );

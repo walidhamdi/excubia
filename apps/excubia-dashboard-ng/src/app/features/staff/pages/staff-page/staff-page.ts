@@ -15,9 +15,9 @@ import type { CreateStaffMemberCommand, StaffMember } from '@core/staff/staff-me
 /**
  * Personnel d'usine — composant CONTENEUR.
  *
- * Les libelles de zone proposes sont deduits du personnel deja enregistre :
- * cette page n'a pas a charger le referentiel des zones pour un simple champ
- * de saisie, ce qui la garderait couplee a la feature zones.
+ * Les libelles de zone proposes viennent du referentiel des zones (une
+ * societe neuve doit pouvoir affecter son premier membre), completes par les
+ * libelles deja portes par le personnel, qui peuvent le preceder.
  */
 @Component({
   selector: 'app-staff-page',
@@ -56,7 +56,7 @@ import type { CreateStaffMemberCommand, StaffMember } from '@core/staff/staff-me
       <p-button
         label="Ajouter un membre"
         icon="pi pi-plus"
-        [disabled]="!canManage() || tenant.requiresCompanySelection()"
+        [disabled]="!canCreate() || tenant.requiresCompanySelection()"
         (onClick)="createDialogOpen.set(true)"
       />
     </header>
@@ -90,7 +90,7 @@ import type { CreateStaffMemberCommand, StaffMember } from '@core/staff/staff-me
           <td>{{ member.skills.join(', ') || '—' }}</td>
           <td>
             <div class="actions">
-              @if (canManage()) {
+              @if (canDelete()) {
                 <p-button
                   icon="pi pi-trash"
                   severity="danger"
@@ -127,13 +127,17 @@ export class StaffPage {
   protected readonly tenant = inject(TenantFacade);
   private readonly confirmation = inject(ConfirmationService);
 
-  protected readonly canManage = inject(PermissionService).can('staff:manage');
+  private readonly permissions = inject(PermissionService);
+  protected readonly canCreate = this.permissions.can('user:create');
+  protected readonly canDelete = this.permissions.can('user:delete');
   protected readonly createDialogOpen = signal(false);
 
   protected readonly rows = computed(() => [...this.facade.members()]);
 
   protected readonly knownZoneLabels = computed(() =>
-    [...new Set(this.facade.members().flatMap((member) => member.zoneLabels))].sort(),
+    [
+      ...new Set([...this.facade.zoneNames(), ...this.facade.members().flatMap((member) => member.zoneLabels)]),
+    ].sort((a, b) => a.localeCompare(b, 'fr')),
   );
 
   constructor() {

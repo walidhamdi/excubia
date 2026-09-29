@@ -2,7 +2,6 @@ import {
   ApplicationConfig,
   ErrorHandler,
   inject,
-  isDevMode,
   provideAppInitializer,
   provideBrowserGlobalErrorListeners,
 } from '@angular/core';
@@ -17,15 +16,16 @@ import {
 import { provideAnimationsAsync } from '@angular/platform-browser/animations/async';
 import { providePrimeNG } from 'primeng/config';
 import { MessageService } from 'primeng/api';
-import Aura from '@primeng/themes/aura';
+import Aura from '@primeuix/themes/aura';
 import { provideStore } from '@ngrx/store';
 import { provideEffects } from '@ngrx/effects';
 import { provideRouterStore } from '@ngrx/router-store';
-import { provideStoreDevtools } from '@ngrx/store-devtools';
 
 import { routes } from './app.routes';
 import { metaReducers, rootReducers } from '@core/state/app.state';
 import * as authEffects from '@core/state/auth/auth.effects';
+import * as tenantEffects from '@core/state/tenant/tenant.effects';
+import { devtoolsProviders } from '@core/state/devtools';
 import { AuthFacade } from '@core/state/auth/auth.facade';
 import { apiUrlInterceptor } from '@core/http/api-url.interceptor';
 import { authInterceptor } from '@core/http/auth.interceptor';
@@ -84,9 +84,11 @@ export const appConfig: ApplicationConfig = {
         strictActionTypeUniqueness: true,
       },
     }),
-    provideEffects(authEffects),
+    // Tenant compris : sans ses effects, la liste des societes d'un
+    // SUPER_ADMIN n'etait jamais chargee et le selecteur restait vide.
+    provideEffects(authEffects, tenantEffects),
     provideRouterStore(),
-    provideStoreDevtools({ maxAge: 50, logOnly: !isDevMode(), connectInZone: false }),
+    ...devtoolsProviders(),
 
     { provide: ErrorHandler, useClass: GlobalErrorHandler },
 

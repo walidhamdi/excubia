@@ -7,7 +7,7 @@ export const staffActions = createActionGroup({
   events: {
     'Page Opened': emptyProps(),
     'Reload Requested': emptyProps(),
-    'Load Succeeded': props<{ members: readonly StaffMember[] }>(),
+    'Load Succeeded': props<{ members: readonly StaffMember[]; zoneNames: readonly string[] }>(),
     'Load Failed': props<{ failure: ApiFailure }>(),
 
     'Create Submitted': props<{ command: CreateStaffMemberCommand }>(),

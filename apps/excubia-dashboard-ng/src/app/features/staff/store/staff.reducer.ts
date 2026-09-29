@@ -13,12 +13,15 @@ export interface StaffState extends EntityState<StaffMember> {
   readonly loading: boolean;
   readonly saving: boolean;
   readonly failure: ApiFailure | null;
+  /** Zones de la societe, proposees a la saisie. */
+  readonly zoneNames: readonly string[];
 }
 
 const initialState: StaffState = staffAdapter.getInitialState({
   loading: false,
   saving: false,
   failure: null,
+  zoneNames: [],
 });
 
 export const staffFeature = createFeature({
@@ -30,8 +33,8 @@ export const staffFeature = createFeature({
       staffActions.reloadRequested,
       (state): StaffState => ({ ...state, loading: true, failure: null }),
     ),
-    on(staffActions.loadSucceeded, (state, { members }): StaffState =>
-      staffAdapter.setAll([...members], { ...state, loading: false }),
+    on(staffActions.loadSucceeded, (state, { members, zoneNames }): StaffState =>
+      staffAdapter.setAll([...members], { ...state, loading: false, zoneNames }),
     ),
     on(staffActions.loadFailed, (state, { failure }): StaffState => ({
       ...state,

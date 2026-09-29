@@ -1,11 +1,12 @@
 import { inject } from '@angular/core';
 import { Actions, createEffect, ofType } from '@ngrx/effects';
 import { Store } from '@ngrx/store';
-import { catchError, filter, map, of, switchMap } from 'rxjs';
+import { catchError, filter, map, of, switchMap, tap } from 'rxjs';
 import { CompanyApiService } from '@core/companies/company-api.service';
 import { toCompanyRef } from '@core/companies/company.mapper';
 import { authActions } from '@core/state/auth/auth.actions';
 import { selectIsSuperAdmin } from '@core/state/auth/auth.selectors';
+import { RealtimeService } from '@core/realtime/realtime.service';
 import { tenantActions } from './tenant.actions';
 
 /**
@@ -39,4 +40,18 @@ export const loadSelectableCompanies$ = createEffect(
       ),
     ),
   { functional: true },
+);
+
+/**
+ * Le choix de societe s'applique aussi au FLUX temps reel : sans
+ * `select:company`, un SUPER_ADMIN reste dans la room plateforme et recoit le
+ * trafic de toutes les societes, quel que soit le selecteur.
+ */
+export const applyCompanyToRealtime$ = createEffect(
+  (actions$ = inject(Actions), realtime = inject(RealtimeService)) =>
+    actions$.pipe(
+      ofType(tenantActions.companySelected, tenantActions.selectionCleared),
+      tap(() => realtime.emitCompanySelection()),
+    ),
+  { functional: true, dispatch: false },
 );

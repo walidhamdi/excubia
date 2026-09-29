@@ -16,9 +16,8 @@ export interface AssignedTechnician {
  * Le domaine gomme trois cicatrices de l'API :
  *  - `zone` (libelle texte) coexiste avec `zoneId` / `assignedZone` : on ne
  *    garde que la reference d'objet, le libelle etant derivable ;
- *  - `config.jetsonIp` doublonne `lastKnownIp` : une seule adresse ici ;
- *  - l'absence d'adresse signifie "aucun Jetson ne s'est enrole sur ce
- *    matricule", notion metier qu'on nomme explicitement `isLinked`.
+ *  - le boitier est une entite a part (relation 1-1) : `jetson` vaut null
+ *    tant qu'aucun boitier n'est branche sur la machine.
  */
 export interface Machine {
   readonly id: string;
@@ -27,16 +26,23 @@ export interface Machine {
   readonly brand: string;
   readonly line: string | null;
   readonly status: MachineStatus;
-  /** Identite STABLE, a flasher sur le Jetson. Jamais l'adresse IP. */
+  /** Identifiant historique de la machine. L'identite flashee est celle du BOITIER. */
   readonly matricule: string;
   readonly companyId: string;
   readonly zone: MachineZoneRef | null;
   readonly technicians: readonly AssignedTechnician[];
-  readonly jetson: {
-    readonly lastKnownIp: string | null;
-    /** Faux tant qu'aucun Jetson ne s'est enrole avec ce matricule. */
-    readonly isLinked: boolean;
-  };
+  /** Null tant qu'aucun boitier n'est branche sur la machine. */
+  readonly jetson: MachineJetsonRef | null;
+}
+
+export interface MachineJetsonRef {
+  readonly id: string;
+  readonly matricule: string;
+  /** Libelle du boitier, ou son matricule s'il n'a pas ete nomme. */
+  readonly label: string;
+  readonly lastKnownIp: string | null;
+  /** Presence calculee par le serveur, avec le seuil de son registre. */
+  readonly online: boolean;
 }
 
 export const MACHINE_STATUSES = [

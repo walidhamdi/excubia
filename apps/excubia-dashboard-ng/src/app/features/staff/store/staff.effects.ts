@@ -1,19 +1,28 @@
 import { inject } from '@angular/core';
 import { Actions, createEffect, ofType } from '@ngrx/effects';
-import { catchError, concatMap, exhaustMap, map, of, switchMap, tap } from 'rxjs';
+import { catchError, concatMap, exhaustMap, forkJoin, map, of, switchMap, tap } from 'rxjs';
 import { StaffApiService } from '@core/staff/staff-api.service';
+import { ZoneApiService } from '@core/zones/zone-api.service';
 import { NotificationService } from '@core/errors/notification.service';
 import { toApiFailure } from '@core/errors/http-failure.mapper';
 import { tenantActions } from '@core/state/tenant/tenant.actions';
 import { staffActions } from './staff.actions';
 
 export const loadStaff$ = createEffect(
-  (actions$ = inject(Actions), api = inject(StaffApiService)) =>
+  (actions$ = inject(Actions), api = inject(StaffApiService), zones = inject(ZoneApiService)) =>
     actions$.pipe(
       ofType(staffActions.pageOpened, staffActions.reloadRequested),
       switchMap(() =>
-        api.list().pipe(
-          map((members) => staffActions.loadSucceeded({ members })),
+        forkJoin({
+          members: api.list(),
+          // Le referentiel ne sert qu'a proposer des libelles : son echec ne
+          // doit pas vider la liste du personnel.
+          zoneNames: zones.list().pipe(
+            map((list) => list.map((zone) => zone.name)),
+            catchError(() => of([] as string[])),
+          ),
+        }).pipe(
+          map(({ members, zoneNames }) => staffActions.loadSucceeded({ members, zoneNames })),
           catchError((error: unknown) => of(staffActions.loadFailed({ failure: toApiFailure(error) }))),
         ),
       ),

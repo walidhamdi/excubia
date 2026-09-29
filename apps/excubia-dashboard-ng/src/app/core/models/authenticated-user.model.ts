@@ -11,6 +11,19 @@ export interface AuthenticatedUser {
   readonly id: string;
   readonly name: string;
   readonly email: string;
+  /**
+   * Role historique. Ne sert plus qu'a l'isolation des donnees (SUPER_ADMIN ou
+   * non) : toute decision d'affichage passe par `permissions`.
+   */
   readonly role: Role;
   readonly company: CompanyRef | null;
+  readonly roleId: string | null;
+  /** Libelle du role dynamique (ex. "Chef d'equipe"), a afficher tel quel. */
+  readonly roleName: string | null;
+  /**
+   * Permissions accordees par le serveur. Chaines brutes et non `Permission` :
+   * une cle recente, inconnue de ce client, ne doit pas faire echouer le
+   * mapping — elle reste simplement inutilisee.
+   */
+  readonly permissions: readonly string[];
 }

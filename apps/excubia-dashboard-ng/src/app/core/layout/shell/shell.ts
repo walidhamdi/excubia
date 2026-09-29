@@ -4,13 +4,9 @@ import { ToastModule } from 'primeng/toast';
 import { AuthFacade } from '@core/state/auth/auth.facade';
 import { TenantFacade } from '@core/state/tenant/tenant.facade';
 import { PermissionService } from '@core/permissions/permission.service';
-import { Sidebar, type NavigationItem } from '../components/sidebar/sidebar';
+import { Sidebar } from '../components/sidebar/sidebar';
 import { Topbar } from '../components/topbar/topbar';
-import type { Capability } from '@core/permissions/capability.model';
-
-interface GuardedNavigationItem extends NavigationItem {
-  readonly capability: Capability;
-}
+import { NAVIGATION } from '../navigation';
 
 /**
  * Coquille applicative — composant CONTENEUR.
@@ -18,7 +14,7 @@ interface GuardedNavigationItem extends NavigationItem {
  * Il parle aux facades, prepare le modele de vue et le passe aux composants de
  * presentation. Aucune logique metier ici : seulement de l'assemblage.
  *
- * Le filtrage de la navigation par capacite est un confort d'affichage, pas
+ * Le filtrage de la navigation par permission est un confort d'affichage, pas
  * une securite : les routes portent les memes guards, et le serveur reste seul
  * juge (403/404). L'objectif est de ne pas proposer une section qui ne
  * chargerait rien.
@@ -77,19 +73,12 @@ export class Shell {
   protected readonly tenant = inject(TenantFacade);
   private readonly permissions = inject(PermissionService);
 
-  private readonly navigation: readonly GuardedNavigationItem[] = [
-    { label: 'Machines', icon: 'pi pi-cog', path: '/machines', capability: 'machine:read' },
-    { label: 'Zones', icon: 'pi pi-map-marker', path: '/zones', capability: 'zone:read' },
-    { label: 'Personnel', icon: 'pi pi-users', path: '/staff', capability: 'staff:read' },
-    { label: 'Societes', icon: 'pi pi-building', path: '/companies', capability: 'company:read' },
-  ];
-
   /**
-   * Signal calcule : la liste n'est reevaluee que si le role change, et le
-   * template n'appelle aucune methode (ce qui la ferait recalculer a chaque
-   * cycle de detection).
+   * Signal calcule : la liste n'est reevaluee que si les permissions changent,
+   * et le template n'appelle aucune methode (ce qui la ferait recalculer a
+   * chaque cycle de detection).
    */
   protected readonly visibleNavigation = computed(() =>
-    this.navigation.filter((item) => this.permissions.hasCapability(item.capability)),
+    NAVIGATION.filter((item) => this.permissions.hasAny(...item.anyOf)),
   );
 }

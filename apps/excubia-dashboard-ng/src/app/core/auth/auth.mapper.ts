@@ -15,4 +15,7 @@ export const toAuthenticatedUser = (dto: AuthenticatedUserDto): AuthenticatedUse
   email: dto.email,
   role: dto.role,
   company: dto.company ?? null,
+  roleId: dto.roleId ?? null,
+  roleName: dto.roleName ?? null,
+  permissions: dto.permissions ?? [],
 });

@@ -2,6 +2,8 @@ import type { Environment } from './environment.model';
 
 export const environment: Environment = {
   production: false,
-  apiUrl: 'http://localhost:3001',
-  socketUrl: 'http://localhost:3001',
+  // Meme origine relative qu'en production : `ng serve` relaie `/api` et
+  // `/socket.io` vers le backend (proxy.conf.mjs).
+  apiUrl: '/api',
+  socketUrl: '',
 };

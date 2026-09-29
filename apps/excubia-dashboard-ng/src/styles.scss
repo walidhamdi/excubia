@@ -27,3 +27,13 @@
     color: var(--p-text-color);
   }
 }
+
+/*
+ * Utilitaires minimaux. Pas de PrimeFlex ni de Tailwind : quelques classes
+ * suffisent, et chacune doit etre utilisee quelque part.
+ */
+@layer app {
+  .w-full {
+    width: 100%;
+  }
+}

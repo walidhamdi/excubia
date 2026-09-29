@@ -12,6 +12,7 @@ export class StaffFacade {
   readonly loading = this.store.selectSignal(staffFeature.selectLoading);
   readonly saving = this.store.selectSignal(staffFeature.selectSaving);
   readonly failure = this.store.selectSignal(staffFeature.selectFailure);
+  readonly zoneNames = this.store.selectSignal(staffFeature.selectZoneNames);
 
   load(): void {
     this.store.dispatch(staffActions.pageOpened());

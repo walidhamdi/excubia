@@ -11,6 +11,9 @@ const clientAdmin: AuthenticatedUser = {
   email: 'admin@excubia.local',
   role: 'CLIENT_ADMIN',
   company: { id: 'company-a', name: 'Usine A', slug: 'usine-a' },
+  roleId: 'role-client-admin',
+  roleName: 'Administrateur client',
+  permissions: ['machine:read', 'zone:read'],
 };
 
 describe('authFeature reducer', () => {
@@ -31,7 +34,7 @@ describe('authFeature reducer', () => {
   });
 
   it('sort de l initialisation a la connexion reussie', () => {
-    const state = reducer(initial, authActions.loginSucceeded({ token: 'jwt', user: clientAdmin }));
+    const state = reducer(initial, authActions.loginSucceeded({ user: clientAdmin }));
     expect(state.user).toEqual(clientAdmin);
     expect(state.initializing).toBe(false);
     expect(state.loading).toBe(false);
