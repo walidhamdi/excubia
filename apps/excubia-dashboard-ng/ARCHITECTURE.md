@@ -133,9 +133,6 @@ passagère (0/502/503/504) ; les écritures jamais.
 
 ## Limites connues, assumées
 
-- `GET /machines` embarque tous les événements de chaque machine (79 Mo sur la
-  base de démo) : le chargement initial du parc est lent tant que la projection
-  serveur n'est pas allégée.
 - Pas de `ticket:update` côté serveur (voir Temps réel).
 - Caméras : flux MJPEG en `http:` direct depuis le boîtier ; indisponibles si
   le dashboard est servi en HTTPS (proxy serveur à prévoir).
