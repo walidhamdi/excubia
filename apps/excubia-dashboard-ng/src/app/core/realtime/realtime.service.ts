@@ -24,6 +24,9 @@ export interface RealtimeEvents {
   readonly 'validation:answered': unknown;
   readonly 'wake:pending': unknown;
   readonly 'wake:done': unknown;
+  /** Emis seulement si le serveur tourne avec NOTIFICATIONS_ENABLED=true. */
+  readonly 'device:detected': unknown;
+  readonly 'device:offline': unknown;
 }
 
 export type RealtimeEventName = keyof RealtimeEvents;
