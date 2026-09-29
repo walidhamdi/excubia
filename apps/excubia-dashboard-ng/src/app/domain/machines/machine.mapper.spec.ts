@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { toMachine } from './machine.mapper';
+import { patchMachine, toMachine } from './machine.mapper';
 import type { MachineDto } from './machine.dto';
 
 const baseDto: MachineDto = {
@@ -24,13 +24,20 @@ describe('toMachine', () => {
   });
 
   it('reprend le boitier branche, libelle par defaut sur son matricule', () => {
-    const jetson = { id: 'j1', matricule: 'JX-01', label: null, lastKnownIp: '192.168.1.30', online: true };
+    const jetson = {
+      id: 'j1',
+      matricule: 'JX-01',
+      label: null,
+      lastKnownIp: '192.168.1.30',
+      online: true,
+    };
     expect(toMachine({ ...baseDto, jetson }).jetson).toEqual({
       id: 'j1',
       matricule: 'JX-01',
       label: 'JX-01',
       lastKnownIp: '192.168.1.30',
       online: true,
+      lastSeenAt: null,
     });
   });
 
@@ -81,14 +88,95 @@ describe('toMachine — etat et veille', () => {
   it('reprend la periode d etat ouverte', () => {
     const machine = toMachine({
       ...base,
-      stateSpans: [{ category: 'SLEEP', startedAt: '2026-09-29T10:00:00Z', reasonSource: null, reasonCode: null }],
+      stateSpans: [
+        {
+          category: 'SLEEP',
+          startedAt: '2026-09-29T10:00:00Z',
+          reasonSource: null,
+          reasonCode: null,
+        },
+      ],
     });
-    expect(machine.state).toEqual({ category: 'SLEEP', since: '2026-09-29T10:00:00Z', reasonCode: null });
+    expect(machine.state).toEqual({
+      category: 'SLEEP',
+      since: '2026-09-29T10:00:00Z',
+      reasonCode: null,
+    });
   });
 
   it('n expose une veille que si sleepMode est vrai, et signale le reveil en attente', () => {
     expect(toMachine(base).sleep).toBeNull();
-    const sleeping = toMachine({ ...base, sleepMode: true, sleepReason: 'Maintenance', wakeMode: 'PENDING' });
+    const sleeping = toMachine({
+      ...base,
+      sleepMode: true,
+      sleepReason: 'Maintenance',
+      wakeMode: 'PENDING',
+    });
     expect(sleeping.sleep).toMatchObject({ reason: 'Maintenance', wakePending: true });
+  });
+});
+
+describe('toMachine — boitier', () => {
+  it('retient le plus recent des deux signes de vie', () => {
+    const jetson = {
+      id: 'j1',
+      matricule: 'JX-01',
+      label: null,
+      lastKnownIp: null,
+      lastHeartbeatAt: '2026-09-29T10:00:00Z',
+      lastSeenAt: '2026-09-29T10:05:00Z',
+    };
+    expect(toMachine({ ...baseDto, jetson }).jetson?.lastSeenAt).toBe('2026-09-29T10:05:00Z');
+  });
+});
+
+describe('patchMachine', () => {
+  const current = toMachine({
+    ...baseDto,
+    status: 'ERROR',
+    assignedZone: { id: 'z1', name: 'Atelier' },
+    technicians: [{ technician: { id: 'u1', name: 'Ali', email: 'ali@demo.local' } }],
+    jetson: { id: 'j1', matricule: 'JX-01', label: null, lastKnownIp: null, online: true },
+    stateSpans: [
+      {
+        category: 'ERROR',
+        startedAt: '2026-09-29T10:00:00Z',
+        reasonSource: null,
+        reasonCode: null,
+      },
+    ],
+  });
+
+  it('garde les relations absentes de la reponse (reveil : colonnes seules)', () => {
+    const patched = patchMachine(current, { ...baseDto, status: 'IDLE', sleepMode: false });
+    expect(patched.status).toBe('IDLE');
+    expect(patched.zone).toEqual({ id: 'z1', name: 'Atelier' });
+    expect(patched.technicians).toHaveLength(1);
+    expect(patched.jetson?.online).toBe(true);
+    expect(patched.state?.category).toBe('ERROR');
+  });
+
+  it('reprend les relations presentes, sans perdre la presence du boitier (reset)', () => {
+    const patched = patchMachine(current, {
+      ...baseDto,
+      status: 'IDLE',
+      jetson: { id: 'j1', matricule: 'JX-01', label: 'Presse', lastKnownIp: '10.0.0.2' },
+      stateSpans: [
+        {
+          category: 'IDLE',
+          startedAt: '2026-09-29T11:00:00Z',
+          reasonSource: null,
+          reasonCode: null,
+        },
+      ],
+      assignedZone: null,
+    });
+    expect(patched.jetson).toMatchObject({
+      label: 'Presse',
+      lastKnownIp: '10.0.0.2',
+      online: true,
+    });
+    expect(patched.state?.category).toBe('IDLE');
+    expect(patched.zone).toBeNull();
   });
 });

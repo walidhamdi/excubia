@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { selectMachinesByZone } from './machines.selectors';
+import { groupMachinesByZone, matchesSearch } from './machine-groups';
 import type { Machine } from '@domain/machines/machine.model';
 import type { Zone } from '@domain/zones/zone.model';
 
@@ -21,10 +21,9 @@ const machine = (id: string, zone: { id: string; name: string } | null): Machine
   lastEventAt: null,
 });
 
-const group = (machines: Machine[], zones: Zone[]) =>
-  selectMachinesByZone.projector(machines, zones);
+const group = (machines: Machine[], zones: Zone[]) => groupMachinesByZone(machines, zones);
 
-describe('selectMachinesByZone', () => {
+describe('groupMachinesByZone', () => {
   const atelier = { id: 'z1', name: 'Atelier' };
   const presses = { id: 'z2', name: 'Presses' };
 
@@ -45,5 +44,18 @@ describe('selectMachinesByZone', () => {
     }));
     const groups = group([machine('m1', atelier), machine('m2', presses)], zones);
     expect(groups.map((g) => g.zone?.id)).toEqual(['z2', 'z1']);
+  });
+});
+
+describe('matchesSearch', () => {
+  it('cherche dans le nom, le matricule et la zone, sans tenir compte des accents', () => {
+    const target = {
+      ...machine('Presse-07', { id: 'z1', name: 'Atelier Émaillage' }),
+      matricule: 'abc-123',
+    };
+    expect(matchesSearch(target, 'presse')).toBe(true);
+    expect(matchesSearch(target, 'ABC')).toBe(true);
+    expect(matchesSearch(target, 'emaillage')).toBe(true);
+    expect(matchesSearch(target, 'tour')).toBe(false);
   });
 });

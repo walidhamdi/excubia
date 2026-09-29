@@ -22,6 +22,8 @@ export interface MachineDto {
   readonly sleepExpectedEndAt?: string | null;
   readonly wakeMode?: 'NONE' | 'PENDING' | 'DONE';
   readonly wakePendingSince?: string | null;
+  readonly sleepStartedFrom?: string | null;
+  readonly sleepAutoWake?: boolean;
   /** La periode d'etat ouverte (0 ou 1 element), cf. DISPLAY_RELATIONS cote serveur. */
   readonly stateSpans?: readonly {
     readonly category: StateCategory;
@@ -41,6 +43,8 @@ export interface JetsonOnMachineDto {
   readonly label: string | null;
   readonly lastKnownIp: string | null;
   readonly online?: boolean;
+  readonly lastHeartbeatAt?: string | null;
+  readonly lastSeenAt?: string | null;
 }
 
 export interface AssignedTechnicianDto {

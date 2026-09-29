@@ -17,7 +17,9 @@ export class MachineApiService {
   private readonly http = inject(HttpClient);
 
   list(): Observable<readonly Machine[]> {
-    return this.http.get<readonly MachineDto[]>('/machines', tenantScoped()).pipe(map((dtos) => dtos.map(toMachine)));
+    return this.http
+      .get<readonly MachineDto[]>('/machines', tenantScoped())
+      .pipe(map((dtos) => dtos.map(toMachine)));
   }
 
   /**
@@ -68,5 +70,31 @@ export class MachineApiService {
 
   remove(id: string): Observable<void> {
     return this.http.delete<void>(`/machines/${id}`);
+  }
+
+  /** Une seule machine — jamais la liste entiere pour en trouver une. */
+  get(id: string): Observable<Machine> {
+    return this.http.get<MachineDto>(`/machines/${id}`).pipe(map(toMachine));
+  }
+
+  /**
+   * Acquitte l'etat d'erreur affiche. Reponse PARTIELLE (boitier sans sa
+   * presence) : a fusionner avec `patchMachine`, pas a substituer.
+   */
+  reset(id: string): Observable<MachineDto> {
+    return this.http.post<MachineDto>(`/machines/${id}/reset`, {});
+  }
+
+  /**
+   * `userId` est facultatif dans le schema Joi et le serveur ne le lit que
+   * pour la trace : on ne l'envoie pas, l'auteur est deja dans le jeton.
+   * Reponse sans aucune relation : a fusionner avec `patchMachine`.
+   */
+  wake(id: string): Observable<MachineDto> {
+    return this.http.post<MachineDto>(`/machines/${id}/wake`, { method: 'ADMIN_DASHBOARD' });
+  }
+
+  extendSleep(id: string, additionalMinutes: number): Observable<MachineDto> {
+    return this.http.post<MachineDto>(`/machines/${id}/wake-extend`, { additionalMinutes });
   }
 }

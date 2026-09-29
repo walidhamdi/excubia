@@ -55,6 +55,10 @@ import type { StaffMember } from '@domain/staff/staff-member.model';
       color: var(--p-text-muted-color);
       margin-left: 0.5rem;
     }
+    .assigned {
+      font-size: 0.75rem;
+      color: var(--p-text-muted-color);
+    }
     .empty {
       font-size: 0.8125rem;
       color: var(--p-text-muted-color);
@@ -68,6 +72,7 @@ import type { StaffMember } from '@domain/staff/staff-member.model';
       [modal]="true"
       [draggable]="false"
       [style]="{ width: '34rem' }"
+      [breakpoints]="{ '575px': '95vw' }"
       [header]="machine()?.name ?? ''"
     >
       @if (machine(); as target) {
@@ -78,33 +83,39 @@ import type { StaffMember } from '@domain/staff/staff-member.model';
             [options]="zoneOptions()"
             [ngModel]="target.zone?.id ?? null"
             (ngModelChange)="zoneSelected.emit($event)"
+            [disabled]="!canBindZone() || saving()"
             optionLabel="name"
             optionValue="id"
-            placeholder="Non assignee"
+            placeholder="Non assignée"
             [showClear]="true"
             appendTo="body"
           />
         </div>
-        <div class="hint">Seules les zones de la societe de cette machine sont proposees.</div>
+        <div class="hint">Seules les zones de la société de cette machine sont proposées.</div>
 
         <div class="section-title">Techniciens</div>
-        @if (technicianOptions().length === 0) {
+        @if (technicianRows().length === 0) {
           <div class="empty">
-            Aucun technicien dans cette societe — creez-en un depuis la page Personnel.
+            Aucun technicien dans cette société — créez-en un depuis la page Personnel.
           </div>
         }
-        @for (technician of technicianOptions(); track technician.id) {
+        @for (technician of technicianRows(); track technician.id) {
           <div class="technician-row">
             <div>
               <span>{{ technician.name }}</span>
               <span class="technician-row__email">{{ technician.email }}</span>
             </div>
-            @if (isAssigned(target, technician.id)) {
+            @if (!canAssignTechnician()) {
+              @if (technician.assigned) {
+                <span class="assigned">Assigné</span>
+              }
+            } @else if (technician.assigned) {
               <p-button
                 label="Retirer"
                 severity="danger"
                 [text]="true"
                 size="small"
+                [disabled]="saving()"
                 (onClick)="technicianUnassigned.emit(technician.id)"
               />
             } @else {
@@ -113,6 +124,7 @@ import type { StaffMember } from '@domain/staff/staff-member.model';
                 severity="secondary"
                 [outlined]="true"
                 size="small"
+                [disabled]="saving()"
                 (onClick)="technicianAssigned.emit(technician.id)"
               />
             }
@@ -126,6 +138,9 @@ export class AssignmentDialog {
   readonly machine = input.required<Machine | null>();
   readonly zones = input.required<readonly Zone[]>();
   readonly technicians = input.required<readonly StaffMember[]>();
+  readonly saving = input(false);
+  readonly canBindZone = input(false);
+  readonly canAssignTechnician = input(false);
 
   readonly zoneSelected = output<string | null>();
   readonly technicianAssigned = output<string>();
@@ -137,16 +152,22 @@ export class AssignmentDialog {
     return this.zones().filter((zone) => !companyId || zone.companyId === companyId);
   });
 
-  protected readonly technicianOptions = computed(() => {
-    const companyId = this.machine()?.companyId;
-    return this.technicians().filter(
-      (technician) => !companyId || technician.companyId === null || technician.companyId === companyId,
-    );
+  protected readonly technicianRows = computed(() => {
+    const machine = this.machine();
+    const companyId = machine?.companyId;
+    const assigned = new Set(machine?.technicians.map((technician) => technician.id));
+    return this.technicians()
+      .filter(
+        (technician) =>
+          !companyId || technician.companyId === null || technician.companyId === companyId,
+      )
+      .map((technician) => ({
+        id: technician.id,
+        name: technician.name,
+        email: technician.email,
+        assigned: assigned.has(technician.id),
+      }));
   });
-
-  protected isAssigned(machine: Machine, technicianId: string): boolean {
-    return machine.technicians.some((technician) => technician.id === technicianId);
-  }
 
   protected onVisibleChange(visible: boolean): void {
     if (!visible) this.close.emit();

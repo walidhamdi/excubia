@@ -45,7 +45,8 @@ export interface Machine {
   readonly lastEventAt: string | null;
 }
 
-export type StateCategory = 'RUNNING' | 'IDLE' | 'ERROR' | 'PLANNED_STOP' | 'SLEEP' | 'TELEMETRY_LOSS';
+export type StateCategory =
+  'RUNNING' | 'IDLE' | 'ERROR' | 'PLANNED_STOP' | 'SLEEP' | 'TELEMETRY_LOSS';
 
 export type LearningMode = 'SHADOW' | 'VALIDATION' | 'ACTIVE';
 
@@ -63,6 +64,11 @@ export interface MachineSleep {
   readonly expectedEndAt: string | null;
   /** Echeance depassee : le serveur attend une confirmation de reveil. */
   readonly wakePending: boolean;
+  /** ISO, debut de l'attente de confirmation. */
+  readonly wakePendingSince: string | null;
+  /** Qui a endormi la machine : `ADMIN_DASHBOARD`, `TECH_JETSON`, `TECH_MOBILE`. */
+  readonly startedFrom: string | null;
+  readonly autoWake: boolean;
 }
 
 export interface MachineJetsonRef {
@@ -73,6 +79,8 @@ export interface MachineJetsonRef {
   readonly lastKnownIp: string | null;
   /** Presence calculee par le serveur, avec le seuil de son registre. */
   readonly online: boolean;
+  /** ISO, dernier signe de vie (heartbeat MQTT ou sonde HTTP), le plus recent des deux. */
+  readonly lastSeenAt: string | null;
 }
 
 export const MACHINE_STATUSES = [
