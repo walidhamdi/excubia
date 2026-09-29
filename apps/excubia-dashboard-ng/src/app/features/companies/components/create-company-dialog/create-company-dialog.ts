@@ -1,25 +1,31 @@
-import { ChangeDetectionStrategy, Component, inject, input, output } from '@angular/core';
-import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
+import {
+  FormBuilder,
+  ReactiveFormsModule,
+  Validators,
+  type AbstractControl,
+  type ValidationErrors,
+} from '@angular/forms';
 import { DialogModule } from 'primeng/dialog';
 import { ButtonModule } from 'primeng/button';
 import { InputTextModule } from 'primeng/inputtext';
 import { PasswordModule } from 'primeng/password';
 import { MessageModule } from 'primeng/message';
 import type { CompanyCreated, CreateCompanyCommand } from '@domain/companies/company.model';
+import { MIN_PASSWORD_LENGTH, passwordPolicyError } from '@domain/staff/password-policy';
 
-/** Longueur minimale imposee par le serveur sur le mot de passe administrateur. */
-const MIN_PASSWORD_LENGTH = 8;
+const passwordPolicy = (control: AbstractControl<string>): ValidationErrors | null => {
+  const message = passwordPolicyError(control.value ?? '');
+  return message ? { policy: message } : null;
+};
 
 /**
  * Creation d'une societe et de son premier administrateur — presentationnel.
  *
- * Le serveur cree les deux en UNE transaction : une societe sans compte pour
- * s'y connecter n'est pas un etat utile. Le formulaire reflete cette
- * indivisibilite en refusant de soumettre l'un sans l'autre.
- *
- * Apres succes, on affiche le token d'enrolement plutot que de refermer : il
- * doit etre reporte sur les Jetson du client, et ce n'est plus jamais l'unique
- * occasion de le lire.
+ * Le serveur cree les deux en UNE transaction : le formulaire refuse de
+ * soumettre l'un sans l'autre. Apres succes, le dialogue affiche le jeton
+ * d'enrolement au lieu de se fermer : il doit etre reporte sur les Jetson.
  */
 @Component({
   selector: 'app-create-company-dialog',
@@ -35,6 +41,10 @@ const MIN_PASSWORD_LENGTH = 8;
     label {
       font-size: 0.8125rem;
       color: var(--p-text-muted-color);
+    }
+    .error {
+      font-size: 0.75rem;
+      color: var(--p-red-500);
     }
     .section-title {
       font-size: 0.8125rem;
@@ -59,8 +69,13 @@ const MIN_PASSWORD_LENGTH = 8;
     }
     .footer {
       display: flex;
+      flex-wrap: wrap;
       gap: 0.5rem;
       justify-content: flex-end;
+    }
+    p-message {
+      display: block;
+      margin-bottom: 1rem;
     }
   `,
   template: `
@@ -68,68 +83,74 @@ const MIN_PASSWORD_LENGTH = 8;
       [visible]="visible()"
       (visibleChange)="onVisibleChange($event)"
       [modal]="true"
-      [style]="{ width: '30rem' }"
-      [header]="created() ? 'Societe creee' : 'Creer un client'"
+      [style]="{ width: '30rem', maxWidth: 'calc(100vw - 2rem)' }"
+      [header]="created() ? 'Société créée' : 'Créer un client'"
       [draggable]="false"
     >
       @if (created(); as result) {
         <p>
-          La societe <strong>{{ result.company.name }}</strong> et son administrateur
-          <strong>{{ result.admin.email }}</strong> ont ete crees.
+          La société <strong>{{ result.company.name }}</strong> et son administrateur
+          <strong>{{ result.admin.email }}</strong> ont été créés.
         </p>
         <div class="token-box">
-          <div class="token-box__label">TOKEN D'ENROLEMENT — a configurer sur les Jetson de ce client</div>
+          <div class="token-box__label">JETON D'ENRÔLEMENT — à configurer sur les Jetson de ce client</div>
           <code>{{ result.company.enrollmentToken }}</code>
         </div>
         <div class="footer">
-          <p-button label="Piloter cette societe" (onClick)="piloted.emit(result.company.id)" />
           <p-button label="Fermer" severity="secondary" [outlined]="true" (onClick)="close.emit()" />
+          <p-button label="Piloter cette société" (onClick)="piloted.emit(result.company.id)" />
         </div>
       } @else {
         <form [formGroup]="form" (ngSubmit)="submit()">
           <div class="field">
-            <label for="companyName">Nom de la societe</label>
-            <input pInputText id="companyName" formControlName="name" placeholder="Usine Nord" />
+            <label for="companyName">Nom de la société</label>
+            <input pInputText id="companyName" formControlName="name" placeholder="Usine Nord" autocomplete="organization" />
           </div>
 
-          <div class="section-title">Premier administrateur de cette societe</div>
+          <div class="section-title">Premier administrateur de cette société</div>
 
           <div class="field">
-            <label for="adminName">Nom</label>
-            <input pInputText id="adminName" formControlName="adminName" placeholder="Ahmed Ben Ali" />
+            <label for="adminName">Nom de l'administrateur</label>
+            <input pInputText id="adminName" formControlName="adminName" placeholder="Ahmed Ben Ali" autocomplete="off" />
           </div>
           <div class="field">
-            <label for="adminEmail">Email</label>
+            <label for="adminEmail">Adresse e-mail</label>
             <input
               pInputText
               id="adminEmail"
               type="email"
               formControlName="adminEmail"
               placeholder="admin@usine-nord.local"
+              autocomplete="off"
             />
           </div>
           <div class="field">
-            <label for="adminPassword">Mot de passe ({{ MIN_PASSWORD_LENGTH }} caracteres minimum)</label>
+            <label for="adminPassword">Mot de passe ({{ MIN_PASSWORD_LENGTH }} caractères minimum)</label>
             <p-password
               inputId="adminPassword"
               formControlName="adminPassword"
               [feedback]="false"
               [toggleMask]="true"
+              autocomplete="new-password"
               [inputStyle]="{ width: '100%' }"
+              styleClass="w-full"
             />
+            @if (passwordError(); as message) {
+              <span class="error" role="alert">{{ message }}</span>
+            }
           </div>
 
           @if (failureMessage(); as message) {
-            <p-message severity="error" [text]="message" styleClass="w-full" />
+            <p-message severity="error" [text]="message" />
           }
 
           <div class="footer">
             <p-button label="Annuler" severity="secondary" [outlined]="true" (onClick)="close.emit()" />
             <p-button
               type="submit"
-              label="Creer la societe"
+              label="Créer la société"
               [loading]="saving()"
-              [disabled]="form.invalid || saving()"
+              [disabled]="formStatus() !== 'VALID' || saving()"
             />
           </div>
         </form>
@@ -153,10 +174,27 @@ export class CreateCompanyDialog {
 
   protected readonly form = this.formBuilder.nonNullable.group({
     name: ['', [Validators.required, Validators.maxLength(120)]],
-    adminName: [''],
+    adminName: ['', [Validators.maxLength(255)]],
     adminEmail: ['', [Validators.required, Validators.email]],
-    adminPassword: ['', [Validators.required, Validators.minLength(MIN_PASSWORD_LENGTH)]],
+    adminPassword: ['', [passwordPolicy]],
   });
+
+  /** Statut en signal : en zoneless/OnPush, `form.invalid` lu dans le template ne se rafraichit pas seul. */
+  protected readonly formStatus = toSignal(this.form.statusChanges, { initialValue: this.form.status });
+  private readonly passwordValue = toSignal(this.form.controls.adminPassword.valueChanges, { initialValue: '' });
+
+  /** N'accuse qu'une fois la saisie commencee. */
+  protected readonly passwordError = computed(() => {
+    const value = this.passwordValue();
+    return value.length > 0 ? passwordPolicyError(value) : null;
+  });
+
+  constructor() {
+    // Chaque ouverture repart d'un formulaire vierge.
+    effect(() => {
+      if (this.visible()) this.form.reset();
+    });
+  }
 
   protected onVisibleChange(visible: boolean): void {
     if (!visible) this.close.emit();
@@ -171,8 +209,7 @@ export class CreateCompanyDialog {
     this.submitted.emit({
       name: value.name.trim(),
       admin: {
-        // Le serveur retombe sur l'email si le nom est vide ; on rend cette
-        // regle explicite ici plutot que de dependre d'un comportement distant.
+        // Le schema exige un nom : a defaut, l'email en tient lieu.
         name: value.adminName.trim() || value.adminEmail.trim(),
         email: value.adminEmail.trim(),
         password: value.adminPassword,

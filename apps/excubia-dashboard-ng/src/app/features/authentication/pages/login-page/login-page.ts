@@ -1,4 +1,5 @@
-import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ButtonModule } from 'primeng/button';
 import { InputTextModule } from 'primeng/inputtext';
@@ -6,17 +7,17 @@ import { PasswordModule } from 'primeng/password';
 import { MessageModule } from 'primeng/message';
 import { ToastModule } from 'primeng/toast';
 import { AuthFacade } from '@core/state/auth/auth.facade';
+import { formatCountdown, lockoutSeconds, loginFailureMessage } from './lockout';
 
 /**
  * Ecran de connexion.
  *
- * Le formulaire est type de bout en bout (`nonNullable`) : `form.value.email`
- * est un `string`, jamais `string | null | undefined`, ce qui supprime la
- * classe entiere des gardes defensives sur les valeurs de formulaire.
- *
  * Le composant ne connait ni HTTP, ni jeton, ni navigation : il declare une
- * intention a la facade. Toute la mecanique de session vit dans les effects,
- * ce qui rend cet ecran testable sans la moindre infrastructure.
+ * intention a la facade, la mecanique de session vit dans les effects.
+ *
+ * Verrouillage (429) : le serveur bloque le compte ou l'adresse pour une
+ * duree donnee. On desactive l'envoi pendant ce temps, avec un decompte,
+ * plutot que de laisser l'utilisateur relancer une tentative vouee a l'echec.
  */
 @Component({
   selector: 'app-login-page',
@@ -27,11 +28,13 @@ import { AuthFacade } from '@core/state/auth/auth.facade';
       display: grid;
       place-items: center;
       min-height: 100vh;
-      padding: 1.5rem;
+      min-height: 100dvh;
+      padding: 1rem;
+      background: var(--p-surface-ground, var(--p-content-background));
     }
     .card {
       width: min(24rem, 100%);
-      padding: 2rem;
+      padding: 2rem 1.5rem;
       border: 1px solid var(--p-content-border-color);
       border-radius: var(--p-border-radius-lg);
       background: var(--p-content-background);
@@ -45,6 +48,7 @@ import { AuthFacade } from '@core/state/auth/auth.facade';
       font-weight: 700;
       letter-spacing: 0.2em;
       color: var(--p-primary-color);
+      margin: 0;
     }
     .brand__tagline {
       font-size: 0.6875rem;
@@ -62,26 +66,40 @@ import { AuthFacade } from '@core/state/auth/auth.facade';
       font-size: 0.8125rem;
       color: var(--p-text-muted-color);
     }
+    .error {
+      font-size: 0.75rem;
+      color: var(--p-red-500);
+    }
+    p-message {
+      display: block;
+      margin-bottom: 1rem;
+    }
   `,
   template: `
-    <form class="card" [formGroup]="form" (ngSubmit)="submit()">
+    <form class="card" [formGroup]="form" (ngSubmit)="submit()" novalidate aria-labelledby="login-title">
       <div class="brand">
-        <div class="brand__name">EXCUBIA</div>
-        <div class="brand__tagline">FACTORY AI SUPERVISOR</div>
+        <h1 class="brand__name" id="login-title">EXCUBIA</h1>
+        <div class="brand__tagline">SUPERVISION IA D'USINE</div>
       </div>
 
       <div class="field">
-        <label for="email">Email</label>
+        <label for="email">Adresse e-mail</label>
         <input
           pInputText
           id="email"
+          name="email"
           type="email"
+          inputmode="email"
           formControlName="email"
           autocomplete="username"
-          [attr.aria-invalid]="isInvalid('email')"
+          autocapitalize="none"
+          spellcheck="false"
+          [attr.aria-invalid]="emailError() ? true : null"
+          [attr.aria-describedby]="emailError() ? 'email-error' : null"
+          (blur)="touched.set(true)"
         />
-        @if (isInvalid('email')) {
-          <p-message severity="error" text="Email requis et valide" [size]="'small'" />
+        @if (emailError()) {
+          <span class="error" id="email-error" role="alert">Adresse e-mail requise et valide.</span>
         }
       </div>
 
@@ -95,22 +113,29 @@ import { AuthFacade } from '@core/state/auth/auth.facade';
           styleClass="w-full"
           [inputStyle]="{ width: '100%' }"
           autocomplete="current-password"
+          ariaLabel="Mot de passe"
         />
-        @if (isInvalid('password')) {
-          <p-message severity="error" text="Mot de passe requis" [size]="'small'" />
+        @if (passwordError()) {
+          <span class="error" role="alert">Mot de passe requis.</span>
         }
       </div>
 
-      @if (auth.failure(); as failure) {
-        <p-message severity="error" [text]="failure.message" styleClass="w-full" />
+      @if (lockedSeconds() > 0) {
+        <p-message
+          severity="warn"
+          icon="pi pi-lock"
+          [text]="'Trop de tentatives. Nouvel essai possible dans ' + countdown() + '.'"
+        />
+      } @else if (failureMessage(); as message) {
+        <p-message severity="error" [text]="message" />
       }
 
       <p-button
         type="submit"
-        label="Se connecter"
+        [label]="lockedSeconds() > 0 ? 'Patientez… ' + countdown() : 'Se connecter'"
         styleClass="w-full"
         [loading]="auth.loading()"
-        [disabled]="auth.loading()"
+        [disabled]="auth.loading() || lockedSeconds() > 0"
       />
     </form>
 
@@ -126,17 +151,53 @@ export class LoginPage {
     password: ['', [Validators.required]],
   });
 
-  protected isInvalid(control: 'email' | 'password'): boolean {
-    const field = this.form.controls[control];
-    return field.invalid && (field.dirty || field.touched);
+  /** Tentative d'envoi ou champ quitte : les erreurs ne s'affichent qu'ensuite. */
+  protected readonly touched = signal(false);
+  private readonly submitted = signal(false);
+  private readonly values = signal(this.form.getRawValue());
+
+  protected readonly emailError = computed(() => {
+    const email = this.values().email;
+    return this.touched() && (!email || this.form.controls.email.invalid);
+  });
+  protected readonly passwordError = computed(() => this.submitted() && !this.values().password);
+
+  protected readonly failureMessage = computed(() => {
+    const failure = this.auth.failure();
+    return failure ? loginFailureMessage(failure) : null;
+  });
+
+  private readonly lockedUntil = signal(0);
+  private readonly now = signal(Date.now());
+  protected readonly lockedSeconds = computed(() => Math.max(0, Math.ceil((this.lockedUntil() - this.now()) / 1000)));
+  protected readonly countdown = computed(() => formatCountdown(this.lockedSeconds()));
+
+  constructor() {
+    this.form.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => this.values.set(this.form.getRawValue()));
+
+    // Chaque nouvel echec 429 (nouvel objet) relance le decompte.
+    effect(() => {
+      const seconds = lockoutSeconds(this.auth.failure());
+      if (seconds) {
+        this.now.set(Date.now());
+        this.lockedUntil.set(Date.now() + seconds * 1000);
+      }
+    });
+
+    const timer = setInterval(() => {
+      if (this.lockedUntil() > this.now()) this.now.set(Date.now());
+    }, 1000);
+    inject(DestroyRef).onDestroy(() => clearInterval(timer));
   }
 
   protected submit(): void {
-    if (this.form.invalid) {
+    this.touched.set(true);
+    this.submitted.set(true);
+    if (this.form.invalid || this.lockedSeconds() > 0) {
       this.form.markAllAsTouched();
       return;
     }
     const { email, password } = this.form.getRawValue();
-    this.auth.login(email, password);
+    this.auth.login(email.trim(), password);
   }
 }
