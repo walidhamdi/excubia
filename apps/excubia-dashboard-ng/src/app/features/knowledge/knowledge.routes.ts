@@ -1,10 +1,11 @@
 import type { Routes } from '@angular/router';
 
-/** A LIVRER — remplacer par les routes de la feature. */
 export const knowledgeRoutes: Routes = [
+  { path: '', loadComponent: () => import('./pages/knowledge-page/knowledge-page').then((m) => m.KnowledgePage) },
   {
-    path: '',
-    data: { title: 'Base de connaissances' },
-    loadComponent: () => import('@shared/ui/under-construction').then((m) => m.UnderConstruction),
+    path: ':id',
+    title: 'Fiche — Excubia',
+    loadComponent: () =>
+      import('./pages/knowledge-detail-page/knowledge-detail-page').then((m) => m.KnowledgeDetailPage),
   },
 ];
