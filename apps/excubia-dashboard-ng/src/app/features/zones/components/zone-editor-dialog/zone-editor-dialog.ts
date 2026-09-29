@@ -4,7 +4,7 @@ import { DialogModule } from 'primeng/dialog';
 import { ButtonModule } from 'primeng/button';
 import { InputTextModule } from 'primeng/inputtext';
 import { MessageModule } from 'primeng/message';
-import type { Zone } from '@core/zones/zone.model';
+import type { Zone } from '@domain/zones/zone.model';
 
 /**
  * Creation et renommage — presentationnel.

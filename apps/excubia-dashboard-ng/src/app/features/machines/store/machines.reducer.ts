@@ -1,9 +1,9 @@
 import { createEntityAdapter, type EntityState } from '@ngrx/entity';
 import { createFeature, createReducer, on } from '@ngrx/store';
 import type { ApiFailure } from '@core/models/api-failure.model';
-import type { Machine } from '@core/machines/machine.model';
-import type { Zone } from '@core/zones/zone.model';
-import type { StaffMember } from '@core/staff/staff-member.model';
+import type { Machine } from '@domain/machines/machine.model';
+import type { Zone } from '@domain/zones/zone.model';
+import type { StaffMember } from '@domain/staff/staff-member.model';
 import { machinesActions } from './machines.actions';
 
 export const machinesAdapter = createEntityAdapter<Machine>({

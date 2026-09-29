@@ -21,6 +21,9 @@
       "@core/*": [
         "src/app/core/*"
       ],
+      "@domain/*": [
+        "src/app/domain/*"
+      ],
       "@shared/*": [
         "src/app/shared/*"
       ],

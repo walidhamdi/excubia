@@ -4,7 +4,7 @@ import type {
   AssignTechnicianCommand,
   AssignZoneCommand,
   CreateMachineCommand,
-} from '@core/machines/machine.model';
+} from '@domain/machines/machine.model';
 import { machinesActions } from '../store/machines.actions';
 import { machinesFeature } from '../store/machines.reducer';
 import { selectMachinesByZone, selectUnlinkedMachineCount } from '../store/machines.selectors';

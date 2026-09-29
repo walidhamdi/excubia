@@ -1,7 +1,7 @@
 import { createSelector } from '@ngrx/store';
 import { machinesFeature } from './machines.reducer';
-import type { Machine } from '@core/machines/machine.model';
-import type { MachineZoneRef } from '@core/machines/machine.model';
+import type { Machine } from '@domain/machines/machine.model';
+import type { MachineZoneRef } from '@domain/machines/machine.model';
 
 const { selectAll, selectAssignableZones, selectAssignableTechnicians } = machinesFeature;
 

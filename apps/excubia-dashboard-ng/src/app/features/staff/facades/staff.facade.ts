@@ -1,6 +1,6 @@
 import { Injectable, inject } from '@angular/core';
 import { Store } from '@ngrx/store';
-import type { CreateStaffMemberCommand } from '@core/staff/staff-member.model';
+import type { CreateStaffMemberCommand } from '@domain/staff/staff-member.model';
 import { staffActions } from '../store/staff.actions';
 import { staffFeature } from '../store/staff.reducer';
 

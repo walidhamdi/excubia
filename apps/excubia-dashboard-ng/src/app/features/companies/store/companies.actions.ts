@@ -1,6 +1,6 @@
 import { createActionGroup, emptyProps, props } from '@ngrx/store';
 import type { ApiFailure } from '@core/models/api-failure.model';
-import type { Company, CompanyCreated, CreateCompanyCommand } from '@core/companies/company.model';
+import type { Company, CompanyCreated, CreateCompanyCommand } from '@domain/companies/company.model';
 
 export const companiesActions = createActionGroup({
   source: 'Companies',

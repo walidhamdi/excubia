@@ -9,7 +9,7 @@ import { PermissionService } from '@core/permissions/permission.service';
 import { MachineList } from '../../components/machine-list/machine-list';
 import { CreateMachineDialog } from '../../components/create-machine-dialog/create-machine-dialog';
 import { AssignmentDialog } from '../../components/assignment-dialog/assignment-dialog';
-import type { CreateMachineCommand, Machine } from '@core/machines/machine.model';
+import type { CreateMachineCommand, Machine } from '@domain/machines/machine.model';
 
 /**
  * Gestion des machines — composant CONTENEUR.

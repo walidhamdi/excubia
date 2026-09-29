@@ -1,14 +1,14 @@
 import { inject } from '@angular/core';
 import { Actions, createEffect, ofType } from '@ngrx/effects';
 import { catchError, concatMap, exhaustMap, forkJoin, map, of, switchMap, tap } from 'rxjs';
-import { MachineApiService } from '@core/machines/machine-api.service';
-import { ZoneApiService } from '@core/zones/zone-api.service';
-import { StaffApiService } from '@core/staff/staff-api.service';
+import { MachineApiService } from '@domain/machines/machine-api.service';
+import { ZoneApiService } from '@domain/zones/zone-api.service';
+import { StaffApiService } from '@domain/staff/staff-api.service';
 import { RealtimeService } from '@core/realtime/realtime.service';
 import { NotificationService } from '@core/errors/notification.service';
 import { toApiFailure } from '@core/errors/http-failure.mapper';
-import { toMachine } from '@core/machines/machine.mapper';
-import type { MachineDto } from '@core/machines/machine.dto';
+import { toMachine } from '@domain/machines/machine.mapper';
+import type { MachineDto } from '@domain/machines/machine.dto';
 import { tenantActions } from '@core/state/tenant/tenant.actions';
 import { machinesActions } from './machines.actions';
 

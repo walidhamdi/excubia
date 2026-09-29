@@ -4,7 +4,7 @@ import { CompaniesFacade } from '../../facades/companies.facade';
 import { TenantFacade } from '@core/state/tenant/tenant.facade';
 import { CompanyList } from '../../components/company-list/company-list';
 import { CreateCompanyDialog } from '../../components/create-company-dialog/create-company-dialog';
-import type { CreateCompanyCommand } from '@core/companies/company.model';
+import type { CreateCompanyCommand } from '@domain/companies/company.model';
 
 /**
  * Gestion des societes clientes — composant CONTENEUR, reserve au SUPER_ADMIN.

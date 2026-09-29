@@ -5,7 +5,7 @@ import { ButtonModule } from 'primeng/button';
 import { InputTextModule } from 'primeng/inputtext';
 import { PasswordModule } from 'primeng/password';
 import { MessageModule } from 'primeng/message';
-import type { CompanyCreated, CreateCompanyCommand } from '@core/companies/company.model';
+import type { CompanyCreated, CreateCompanyCommand } from '@domain/companies/company.model';
 
 /** Longueur minimale imposee par le serveur sur le mot de passe administrateur. */
 const MIN_PASSWORD_LENGTH = 8;

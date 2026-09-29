@@ -10,7 +10,7 @@ import { TenantFacade } from '@core/state/tenant/tenant.facade';
 import { PermissionService } from '@core/permissions/permission.service';
 import { CreateStaffDialog } from '../../components/create-staff-dialog/create-staff-dialog';
 import { ROLE_LABELS } from '@core/models/role.model';
-import type { CreateStaffMemberCommand, StaffMember } from '@core/staff/staff-member.model';
+import type { CreateStaffMemberCommand, StaffMember } from '@domain/staff/staff-member.model';
 
 /**
  * Personnel d'usine — composant CONTENEUR.

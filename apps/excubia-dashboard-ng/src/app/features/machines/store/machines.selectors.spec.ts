@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { selectMachinesByZone } from './machines.selectors';
-import type { Machine } from '@core/machines/machine.model';
-import type { Zone } from '@core/zones/zone.model';
+import type { Machine } from '@domain/machines/machine.model';
+import type { Zone } from '@domain/zones/zone.model';
 
 const machine = (id: string, zone: { id: string; name: string } | null): Machine => ({
   id,
@@ -15,6 +15,10 @@ const machine = (id: string, zone: { id: string; name: string } | null): Machine
   zone,
   technicians: [],
   jetson: null,
+  state: null,
+  sleep: null,
+  learningMode: 'SHADOW',
+  lastEventAt: null,
 });
 
 const group = (machines: Machine[], zones: Zone[]) =>

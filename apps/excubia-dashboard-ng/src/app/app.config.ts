@@ -1,5 +1,8 @@
+import { registerLocaleData } from '@angular/common';
+import localeFr from '@angular/common/locales/fr';
 import {
   ApplicationConfig,
+  LOCALE_ID,
   ErrorHandler,
   inject,
   provideAppInitializer,
@@ -33,8 +36,12 @@ import { tenantInterceptor } from '@core/http/tenant.interceptor';
 import { errorInterceptor } from '@core/http/error.interceptor';
 import { GlobalErrorHandler } from '@core/errors/global-error.handler';
 
+// Dates, nombres et devises au format francais dans tous les pipes Angular.
+registerLocaleData(localeFr);
+
 export const appConfig: ApplicationConfig = {
   providers: [
+    { provide: LOCALE_ID, useValue: 'fr-FR' },
     provideBrowserGlobalErrorListeners(),
 
     provideRouter(

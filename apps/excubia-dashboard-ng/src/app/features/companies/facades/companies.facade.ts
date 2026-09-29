@@ -1,6 +1,6 @@
 import { Injectable, inject } from '@angular/core';
 import { Store } from '@ngrx/store';
-import type { CreateCompanyCommand } from '@core/companies/company.model';
+import type { CreateCompanyCommand } from '@domain/companies/company.model';
 import { companiesActions } from '../store/companies.actions';
 import { companiesFeature } from '../store/companies.reducer';
 

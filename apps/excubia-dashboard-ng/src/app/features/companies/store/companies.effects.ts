@@ -1,7 +1,7 @@
 import { inject } from '@angular/core';
 import { Actions, createEffect, ofType } from '@ngrx/effects';
 import { catchError, concatMap, exhaustMap, map, of, tap } from 'rxjs';
-import { CompanyApiService } from '@core/companies/company-api.service';
+import { CompanyApiService } from '@domain/companies/company-api.service';
 import { NotificationService } from '@core/errors/notification.service';
 import { toApiFailure } from '@core/errors/http-failure.mapper';
 import { tenantActions } from '@core/state/tenant/tenant.actions';

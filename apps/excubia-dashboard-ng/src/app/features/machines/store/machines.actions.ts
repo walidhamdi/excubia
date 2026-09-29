@@ -5,9 +5,9 @@ import type {
   AssignZoneCommand,
   CreateMachineCommand,
   Machine,
-} from '@core/machines/machine.model';
-import type { Zone } from '@core/zones/zone.model';
-import type { StaffMember } from '@core/staff/staff-member.model';
+} from '@domain/machines/machine.model';
+import type { Zone } from '@domain/zones/zone.model';
+import type { StaffMember } from '@domain/staff/staff-member.model';
 
 export const machinesActions = createActionGroup({
   source: 'Machines',

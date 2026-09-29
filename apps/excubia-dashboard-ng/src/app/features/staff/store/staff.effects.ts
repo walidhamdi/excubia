@@ -1,8 +1,8 @@
 import { inject } from '@angular/core';
 import { Actions, createEffect, ofType } from '@ngrx/effects';
 import { catchError, concatMap, exhaustMap, forkJoin, map, of, switchMap, tap } from 'rxjs';
-import { StaffApiService } from '@core/staff/staff-api.service';
-import { ZoneApiService } from '@core/zones/zone-api.service';
+import { StaffApiService } from '@domain/staff/staff-api.service';
+import { ZoneApiService } from '@domain/zones/zone-api.service';
 import { NotificationService } from '@core/errors/notification.service';
 import { toApiFailure } from '@core/errors/http-failure.mapper';
 import { tenantActions } from '@core/state/tenant/tenant.actions';

@@ -8,7 +8,7 @@ import { SelectModule } from 'primeng/select';
 import { MultiSelectModule } from 'primeng/multiselect';
 import { MessageModule } from 'primeng/message';
 import { ROLE_LABELS, STAFF_ROLES, type Role } from '@core/models/role.model';
-import type { CreateStaffMemberCommand } from '@core/staff/staff-member.model';
+import type { CreateStaffMemberCommand } from '@domain/staff/staff-member.model';
 
 const MIN_PASSWORD_LENGTH = 8;
 

@@ -3,9 +3,9 @@ import { FormsModule } from '@angular/forms';
 import { DialogModule } from 'primeng/dialog';
 import { ButtonModule } from 'primeng/button';
 import { SelectModule } from 'primeng/select';
-import type { Machine } from '@core/machines/machine.model';
-import type { Zone } from '@core/zones/zone.model';
-import type { StaffMember } from '@core/staff/staff-member.model';
+import type { Machine } from '@domain/machines/machine.model';
+import type { Zone } from '@domain/zones/zone.model';
+import type { StaffMember } from '@domain/staff/staff-member.model';
 
 /**
  * Affectation zone et techniciens — presentationnel.

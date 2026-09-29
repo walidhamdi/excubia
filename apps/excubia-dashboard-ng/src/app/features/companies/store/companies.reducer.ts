@@ -1,7 +1,7 @@
 import { createEntityAdapter, type EntityState } from '@ngrx/entity';
 import { createFeature, createReducer, on } from '@ngrx/store';
 import type { ApiFailure } from '@core/models/api-failure.model';
-import type { Company, CompanyCreated } from '@core/companies/company.model';
+import type { Company, CompanyCreated } from '@domain/companies/company.model';
 import { companiesActions } from './companies.actions';
 
 /**

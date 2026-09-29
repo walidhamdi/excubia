@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, input, output, signal } f
 import { TableModule } from 'primeng/table';
 import { ButtonModule } from 'primeng/button';
 import { TagModule } from 'primeng/tag';
-import type { Company } from '@core/companies/company.model';
+import type { Company } from '@domain/companies/company.model';
 
 /**
  * Liste des societes — presentationnel.

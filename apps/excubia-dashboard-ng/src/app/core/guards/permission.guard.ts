@@ -1,6 +1,8 @@
 import { inject } from '@angular/core';
 import { Router, type CanActivateFn, type UrlTree } from '@angular/router';
+import { Store } from '@ngrx/store';
 import { PermissionService } from '@core/permissions/permission.service';
+import { selectCurrentRole } from '@core/state/auth/auth.selectors';
 import { NotificationService } from '@core/errors/notification.service';
 import { NAVIGATION } from '@core/layout/navigation';
 import type { Permission } from '@core/permissions/permission';
@@ -11,7 +13,10 @@ import type { Permission } from '@core/permissions/permission';
  */
 export const firstAllowedSection = (): UrlTree => {
   const permissions = inject(PermissionService);
-  const section = NAVIGATION.find((item) => permissions.hasAny(...item.anyOf));
+  const role = inject(Store).selectSignal(selectCurrentRole)();
+  const section = NAVIGATION.find(
+    (item) => permissions.hasAny(...item.anyOf) && (!item.roles || (role !== null && item.roles.includes(role))),
+  );
   return inject(Router).parseUrl(section?.path ?? '/no-access');
 };
 

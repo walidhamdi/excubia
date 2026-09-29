@@ -1,7 +1,7 @@
 import { createEntityAdapter, type EntityState } from '@ngrx/entity';
 import { createFeature, createReducer, on } from '@ngrx/store';
 import type { ApiFailure } from '@core/models/api-failure.model';
-import type { StaffMember } from '@core/staff/staff-member.model';
+import type { StaffMember } from '@domain/staff/staff-member.model';
 import { staffActions } from './staff.actions';
 
 export const staffAdapter = createEntityAdapter<StaffMember>({

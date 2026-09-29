@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
 import { ButtonModule } from 'primeng/button';
 import { TagModule } from 'primeng/tag';
-import type { Machine, MachineStatus } from '@core/machines/machine.model';
+import type { Machine, MachineStatus } from '@domain/machines/machine.model';
 import type { MachineGroup } from '../../store/machines.selectors';
 
 const STATUS_SEVERITY: Readonly<Record<MachineStatus, 'success' | 'warn' | 'danger' | 'secondary' | 'info'>> =

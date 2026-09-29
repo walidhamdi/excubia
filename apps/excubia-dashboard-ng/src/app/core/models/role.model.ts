@@ -16,7 +16,7 @@ export const ROLE_LABELS: Readonly<Record<Role, string>> = {
   SUPER_ADMIN: 'Super Admin',
   CLIENT_ADMIN: 'Admin usine',
   SUPERVISOR: 'Superviseur',
-  CONTROLLER: 'Controleur',
+  CONTROLLER: 'Contrôleur',
   TECHNICIAN: 'Technicien',
 };
 

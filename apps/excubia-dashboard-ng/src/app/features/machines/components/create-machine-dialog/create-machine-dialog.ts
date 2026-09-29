@@ -5,8 +5,8 @@ import { ButtonModule } from 'primeng/button';
 import { InputTextModule } from 'primeng/inputtext';
 import { SelectModule } from 'primeng/select';
 import { MessageModule } from 'primeng/message';
-import type { CreateMachineCommand, Machine } from '@core/machines/machine.model';
-import type { Zone } from '@core/zones/zone.model';
+import type { CreateMachineCommand, Machine } from '@domain/machines/machine.model';
+import type { Zone } from '@domain/zones/zone.model';
 
 /**
  * Declaration d'une machine — presentationnel.
