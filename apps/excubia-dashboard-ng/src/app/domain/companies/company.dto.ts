@@ -22,3 +22,10 @@ export interface CompanyCreatedDto {
     readonly companyId: string;
   };
 }
+
+/** Reponse de `POST /companies/:id/rotate-enrollment-token` : projection reduite. */
+export interface RotatedEnrollmentTokenDto {
+  readonly id: string;
+  readonly slug: string;
+  readonly enrollmentToken: string;
+}

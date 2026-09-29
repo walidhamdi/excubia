@@ -20,6 +20,15 @@ export const toCompany = (dto: CompanyDto): Company => ({
   },
 });
 
+/**
+ * `PUT /companies/:id` renvoie la ligne SANS `_count` : on conserve les
+ * compteurs connus plutot que de les remettre a zero.
+ */
+export const mergeCompanyUpdate = (previous: Company | undefined, dto: CompanyDto): Company => {
+  const next = toCompany(dto);
+  return dto._count || !previous ? next : { ...next, counts: previous.counts };
+};
+
 export const toCompanyRef = (company: Company): CompanyRef => ({
   id: company.id,
   name: company.name,

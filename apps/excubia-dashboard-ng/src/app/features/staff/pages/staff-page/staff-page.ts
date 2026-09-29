@@ -3,164 +3,307 @@ import { ButtonModule } from 'primeng/button';
 import { TableModule } from 'primeng/table';
 import { TagModule } from 'primeng/tag';
 import { MessageModule } from 'primeng/message';
-import { ConfirmationService } from 'primeng/api';
-import { ConfirmDialogModule } from 'primeng/confirmdialog';
-import { StaffFacade } from '../../facades/staff.facade';
+import { InputTextModule } from 'primeng/inputtext';
+import { IconFieldModule } from 'primeng/iconfield';
+import { InputIconModule } from 'primeng/inputicon';
 import { TenantFacade } from '@core/state/tenant/tenant.facade';
+import { AuthFacade } from '@core/state/auth/auth.facade';
 import { PermissionService } from '@core/permissions/permission.service';
-import { CreateStaffDialog } from '../../components/create-staff-dialog/create-staff-dialog';
-import { ROLE_LABELS } from '@core/models/role.model';
-import type { CreateStaffMemberCommand, StaffMember } from '@domain/staff/staff-member.model';
+import { PasswordConfirmService } from '@core/auth/password-confirm.service';
+import { PageHeader } from '@shared/ui/page-header';
+import { ErrorState } from '@shared/ui/state-views';
+import type { StaffMember } from '@domain/staff/staff-member.model';
+import {
+  StaffEditorDialog,
+  type StaffEditorValue,
+} from '../../components/staff-editor-dialog/staff-editor-dialog';
+import { planRoleOnCreate, planRoleOnEdit, roleLabelOf } from '../../staff-roles';
+import { StaffStore } from '../../staff.store';
 
 /**
- * Personnel d'usine — composant CONTENEUR.
+ * Personnel d'usine — CONTENEUR, sur le motif de `ZonesPage`.
  *
- * Les libelles de zone proposes viennent du referentiel des zones (une
- * societe neuve doit pouvoir affecter son premier membre), completes par les
- * libelles deja portes par le personnel, qui peuvent le preceder.
+ * `user:update` et `role:assign` sont DISTINCTS : corriger un telephone et
+ * distribuer des pouvoirs ne sont pas le meme geste. L'edition de la fiche et
+ * l'attribution du role partent donc sur deux routes.
  */
 @Component({
   selector: 'app-staff-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [ButtonModule, TableModule, TagModule, MessageModule, ConfirmDialogModule, CreateStaffDialog],
-  providers: [StaffFacade, ConfirmationService],
+  imports: [
+    ButtonModule,
+    TableModule,
+    TagModule,
+    MessageModule,
+    InputTextModule,
+    IconFieldModule,
+    InputIconModule,
+    PageHeader,
+    ErrorState,
+    StaffEditorDialog,
+  ],
+  providers: [StaffStore],
   styles: `
-    .page-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      margin-bottom: 1.25rem;
+    .toolbar {
+      margin-bottom: 0.75rem;
     }
-    h1 {
-      font-size: 1.25rem;
-      font-weight: 700;
-      margin: 0;
+    .toolbar p-iconfield,
+    .toolbar input {
+      width: 100%;
+      max-width: 22rem;
     }
-    .subtitle {
-      font-size: 0.8125rem;
+    .table-wrap {
+      overflow-x: auto;
+    }
+    .name {
+      font-weight: 600;
+    }
+    .email {
+      font-size: 0.75rem;
       color: var(--p-text-muted-color);
-      margin-top: 0.25rem;
+      overflow-wrap: anywhere;
+    }
+    .muted {
+      color: var(--p-text-muted-color);
+    }
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.25rem;
     }
     .actions {
       display: flex;
       gap: 0.375rem;
       justify-content: flex-end;
     }
+    p-message {
+      display: block;
+      margin-bottom: 0.75rem;
+    }
   `,
   template: `
-    <header class="page-header">
-      <div>
-        <h1>Personnel</h1>
-        <div class="subtitle">{{ facade.members().length }} membre(s)</div>
-      </div>
-      <p-button
-        label="Ajouter un membre"
-        icon="pi pi-plus"
-        [disabled]="!canCreate() || tenant.requiresCompanySelection()"
-        (onClick)="createDialogOpen.set(true)"
-      />
-    </header>
+    <app-page-header title="Personnel" [subtitle]="store.entities().length + ' membre(s)'">
+      @if (canCreate()) {
+        <p-button
+          label="Ajouter un membre"
+          icon="pi pi-plus"
+          [disabled]="tenant.requiresCompanySelection()"
+          (onClick)="openCreate()"
+        />
+      }
+    </app-page-header>
 
     @if (tenant.requiresCompanySelection()) {
       <p-message
         severity="warn"
-        text="Selectionnez une societe dans l'en-tete pour pouvoir creer un membre du personnel."
-        styleClass="w-full"
+        text="Sélectionnez une société dans l'en-tête pour pouvoir créer un membre du personnel."
       />
     }
 
-    <p-table [value]="rows()" [loading]="facade.loading()" dataKey="id" styleClass="p-datatable-sm">
-      <ng-template #header>
-        <tr>
-          <th>Membre</th>
-          <th>Role</th>
-          <th>Zone(s)</th>
-          <th>Competences</th>
-          <th style="width: 6rem"></th>
-        </tr>
-      </ng-template>
-      <ng-template #body let-member>
-        <tr>
-          <td>
-            <div style="font-weight: 600">{{ member.name }}</div>
-            <div style="font-size: 0.75rem; color: var(--p-text-muted-color)">{{ member.email }}</div>
-          </td>
-          <td><p-tag [value]="roleLabel(member)" severity="info" /></td>
-          <td>{{ member.zoneLabels.join(', ') || '—' }}</td>
-          <td>{{ member.skills.join(', ') || '—' }}</td>
-          <td>
-            <div class="actions">
-              @if (canDelete()) {
-                <p-button
-                  icon="pi pi-trash"
-                  severity="danger"
-                  [text]="true"
-                  size="small"
-                  (onClick)="confirmDelete(member)"
-                />
-              }
-            </div>
-          </td>
-        </tr>
-      </ng-template>
-      <ng-template #emptymessage>
-        <tr>
-          <td colspan="5" style="text-align: center; padding: 2rem">Aucun membre du personnel.</td>
-        </tr>
-      </ng-template>
-    </p-table>
+    <div class="toolbar">
+      <p-iconfield>
+        <p-inputicon styleClass="pi pi-search" />
+        <input
+          pInputText
+          type="search"
+          placeholder="Rechercher (nom, e-mail, rôle, zone, compétence)"
+          aria-label="Rechercher un membre du personnel"
+          [value]="store.search()"
+          (input)="store.setSearch($any($event.target).value)"
+        />
+      </p-iconfield>
+    </div>
 
-    <app-create-staff-dialog
-      [visible]="createDialogOpen()"
-      [availableZoneLabels]="knownZoneLabels()"
-      [saving]="facade.saving()"
-      [failureMessage]="facade.failure()?.message ?? null"
-      (submitted)="create($event)"
-      (close)="createDialogOpen.set(false)"
+    @if (store.failure() && !store.entities().length && !editorOpen()) {
+      <app-error-state [message]="store.failure()!.message" (retry)="store.load(null)" />
+    } @else {
+      <div class="table-wrap">
+        <p-table
+          [value]="rows()"
+          [loading]="store.loading()"
+          dataKey="id"
+          size="small"
+          [rowTrackBy]="trackById"
+          [paginator]="rows().length > 25"
+          [rows]="25"
+        >
+          <ng-template #header>
+            <tr>
+              <th scope="col" pSortableColumn="name">Membre <p-sortIcon field="name" /></th>
+              <th scope="col">Rôle</th>
+              <th scope="col">Zone(s)</th>
+              <th scope="col">Compétences</th>
+              <th scope="col" style="width: 7rem"><span class="p-hidden-accessible">Actions</span></th>
+            </tr>
+          </ng-template>
+          <ng-template #body let-member>
+            <tr>
+              <td>
+                <div class="name">
+                  {{ member.name }}
+                  @if (!member.isActive) {
+                    <p-tag value="Désactivé" severity="danger" />
+                  }
+                </div>
+                <div class="email">{{ member.email }}</div>
+              </td>
+              <td><p-tag [value]="roleLabel(member)" [severity]="member.roleName ? 'info' : 'secondary'" /></td>
+              <td>
+                @if (member.zoneLabels.length) {
+                  {{ member.zoneLabels.join(', ') }}
+                } @else {
+                  <span class="muted">—</span>
+                }
+              </td>
+              <td>
+                <div class="chips">
+                  @for (skill of member.skills.slice(0, 3); track skill) {
+                    <p-tag [value]="skill" severity="secondary" />
+                  }
+                  @if (member.skills.length > 3) {
+                    <span class="muted">+{{ member.skills.length - 3 }}</span>
+                  }
+                  @if (!member.skills.length) {
+                    <span class="muted">—</span>
+                  }
+                </div>
+              </td>
+              <td>
+                <div class="actions">
+                  @if (canUpdate() || canAssignRole()) {
+                    <p-button
+                      icon="pi pi-pencil"
+                      severity="secondary"
+                      [text]="true"
+                      size="small"
+                      [ariaLabel]="'Modifier ' + member.name"
+                      (onClick)="openEdit(member)"
+                    />
+                  }
+                  @if (canDelete() && member.id !== currentUserId()) {
+                    <p-button
+                      icon="pi pi-trash"
+                      severity="danger"
+                      [text]="true"
+                      size="small"
+                      [ariaLabel]="'Supprimer ' + member.name"
+                      (onClick)="confirmDelete(member)"
+                    />
+                  }
+                </div>
+              </td>
+            </tr>
+          </ng-template>
+          <ng-template #emptymessage>
+            <tr>
+              <td colspan="5" style="text-align: center; padding: 2rem">
+                {{ store.search() ? 'Aucun membre ne correspond.' : 'Aucun membre du personnel.' }}
+              </td>
+            </tr>
+          </ng-template>
+        </p-table>
+      </div>
+    }
+
+    <app-staff-editor-dialog
+      [visible]="editorOpen()"
+      [member]="editedMember()"
+      [roleOptions]="store.roleOptions()"
+      [canAssignRole]="canAssignRole()"
+      [canEditProfile]="editedMember() ? canUpdate() : true"
+      [zoneOptions]="store.zoneOptions()"
+      [skillCatalog]="store.skillCatalog()"
+      [saving]="store.saving()"
+      [failureMessage]="editorOpen() ? (store.failure()?.message ?? null) : null"
+      (submitted)="save($event)"
+      (close)="editorOpen.set(false)"
     />
-
-    <p-confirmDialog />
   `,
 })
 export class StaffPage {
-  protected readonly facade = inject(StaffFacade);
+  protected readonly store = inject(StaffStore);
   protected readonly tenant = inject(TenantFacade);
-  private readonly confirmation = inject(ConfirmationService);
+  private readonly auth = inject(AuthFacade);
+  private readonly passwordConfirm = inject(PasswordConfirmService);
 
   private readonly permissions = inject(PermissionService);
   protected readonly canCreate = this.permissions.can('user:create');
+  protected readonly canUpdate = this.permissions.can('user:update');
   protected readonly canDelete = this.permissions.can('user:delete');
-  protected readonly createDialogOpen = signal(false);
+  protected readonly canAssignRole = this.permissions.can('role:assign');
 
-  protected readonly rows = computed(() => [...this.facade.members()]);
+  /** Le serveur refuse de supprimer son propre compte : on ne le propose pas. */
+  protected readonly currentUserId = computed(() => this.auth.user()?.id ?? null);
 
-  protected readonly knownZoneLabels = computed(() =>
-    [
-      ...new Set([...this.facade.zoneNames(), ...this.facade.members().flatMap((member) => member.zoneLabels)]),
-    ].sort((a, b) => a.localeCompare(b, 'fr')),
-  );
+  protected readonly editorOpen = signal(false);
+  protected readonly editedMember = signal<StaffMember | null>(null);
 
-  constructor() {
-    this.facade.load();
-  }
+  /** p-table attend un tableau mutable ; copie a la frontiere. */
+  protected readonly rows = computed(() => [...this.store.filtered()]);
+  protected readonly trackById = (_: number, member: StaffMember) => member.id;
 
   protected roleLabel(member: StaffMember): string {
-    return ROLE_LABELS[member.role];
+    return roleLabelOf(member);
   }
 
-  protected create(command: Omit<CreateStaffMemberCommand, 'companyId'>): void {
-    this.facade.create({ ...command, companyId: this.tenant.targetCompanyId() });
-    this.createDialogOpen.set(false);
+  protected openCreate(): void {
+    this.store.clearFailure();
+    this.editedMember.set(null);
+    this.editorOpen.set(true);
   }
 
-  protected confirmDelete(member: StaffMember): void {
-    this.confirmation.confirm({
-      header: 'Supprimer le membre',
-      message: `${member.name} (${member.email}) sera supprime definitivement.`,
-      acceptLabel: 'Supprimer',
-      rejectLabel: 'Annuler',
-      acceptButtonStyleClass: 'p-button-danger',
-      accept: () => this.facade.remove(member.id),
+  protected openEdit(member: StaffMember): void {
+    this.store.clearFailure();
+    this.editedMember.set(member);
+    this.editorOpen.set(true);
+  }
+
+  /** Le dialogue ne se ferme qu'une fois l'ecriture acceptee ; sinon il affiche l'erreur serveur. */
+  protected async save(value: StaffEditorValue): Promise<void> {
+    const option = this.store.roleOptions().find((candidate) => candidate.value === value.roleValue);
+    const member = this.editedMember();
+    let saved: boolean;
+    if (member && !this.canUpdate()) {
+      const roleId = planRoleOnEdit(member, option, this.canAssignRole());
+      saved = roleId ? await this.store.assignRole(member.id, roleId) : true;
+    } else if (member) {
+      saved = await this.store.update(
+        {
+          id: member.id,
+          name: value.name,
+          email: value.email,
+          phone: value.phone,
+          password: value.password,
+          zoneLabels: value.zoneLabels,
+          skills: value.skills,
+        },
+        planRoleOnEdit(member, option, this.canAssignRole()),
+      );
+    } else {
+      const plan = planRoleOnCreate(option, this.canAssignRole());
+      saved = await this.store.create(
+        {
+          name: value.name,
+          email: value.email,
+          phone: value.phone,
+          password: value.password ?? '',
+          role: plan.role,
+          zoneLabels: value.zoneLabels,
+          skills: value.skills,
+          companyId: this.tenant.targetCompanyId(),
+        },
+        plan.assignRoleId,
+      );
+    }
+    if (saved) this.editorOpen.set(false);
+  }
+
+  protected async confirmDelete(member: StaffMember): Promise<void> {
+    const confirmed = await this.passwordConfirm.ask({
+      title: 'Supprimer le membre',
+      message: `${member.name} (${member.email}) sera supprimé définitivement.`,
+      confirmLabel: 'Supprimer',
     });
+    if (confirmed) await this.store.remove(member.id);
   }
 }

@@ -31,3 +31,13 @@ export interface CreateCompanyCommand {
     readonly password: string;
   };
 }
+
+/**
+ * Modification d'une societe. Le slug n'y figure pas : le schema l'accepte
+ * mais le service l'ignore (il alimente les ACL MQTT), le proposer mentirait.
+ */
+export interface UpdateCompanyCommand {
+  readonly id: string;
+  readonly name: string;
+  readonly isActive: boolean;
+}
