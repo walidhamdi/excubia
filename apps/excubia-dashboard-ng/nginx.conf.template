@@ -30,6 +30,20 @@ server {
   root /usr/share/nginx/html;
   index index.html;
 
+  # En-tetes de securite. Attention : un `add_header` dans une `location`
+  # masque ceux-ci pour cette location (heritage nginx) — d'ou leur repetition
+  # plus bas la ou c'est utile.
+  #  - CSP : scripts et connexions de la SEULE origine (l'API et socket.io
+  #    passent par ce meme hote). `style-src 'unsafe-inline'` est impose par
+  #    PrimeNG, qui injecte les styles de son theme a l'execution. Images et
+  #    medias acceptent http(s) : photos de rapport servies par MinIO et flux
+  #    camera des boitiers sur le reseau local.
+  #  - frame-ancestors : pas d'inclusion dans une iframe (clickjacking).
+  add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http: https:; media-src 'self' blob: http: https:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'" always;
+  add_header X-Content-Type-Options "nosniff" always;
+  add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+  add_header X-Frame-Options "DENY" always;
+
   # Compression : le bundle initial fait ~570 kB brut pour ~143 kB transferes.
   gzip on;
   gzip_types text/plain text/css application/javascript application/json image/svg+xml;
@@ -63,10 +77,22 @@ server {
   location ~* \.(js|css|woff2?|png|jpg|jpeg|svg|ico)$ {
     expires 1y;
     add_header Cache-Control "public, immutable";
+    add_header X-Content-Type-Options "nosniff" always;
     try_files $uri =404;
   }
 
-  # Repli SPA — toute URL inconnue renvoie index.html.
+  # index.html n'est JAMAIS mis en cache : c'est lui qui reference les
+  # bundles haches. Un index perime chargerait l'ancienne application apres
+  # un deploiement.
+  location = /index.html {
+    add_header Cache-Control "no-cache" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http: https:; media-src 'self' blob: http: https:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header X-Frame-Options "DENY" always;
+  }
+
+  # Repli SPA — toute URL inconnue renvoie index.html (via la location ci-dessus).
   location / {
     try_files $uri $uri/ /index.html;
   }

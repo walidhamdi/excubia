@@ -1,5 +1,4 @@
 import type { ActionReducerMap, MetaReducer } from '@ngrx/store';
-import { isDevMode } from '@angular/core';
 import { authFeature, type AuthState } from './auth/auth.reducer';
 import { tenantFeature, type TenantState } from './tenant/tenant.reducer';
 
@@ -18,4 +17,4 @@ export const rootReducers: ActionReducerMap<AppState> = {
   [tenantFeature.name]: tenantFeature.reducer,
 };
 
-export const metaReducers: MetaReducer<AppState>[] = isDevMode() ? [] : [];
+export const metaReducers: MetaReducer<AppState>[] = [];

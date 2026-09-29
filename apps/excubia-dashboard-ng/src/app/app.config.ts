@@ -10,7 +10,6 @@ import {
 } from '@angular/core';
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import {
-  PreloadAllModules,
   provideRouter,
   withComponentInputBinding,
   withInMemoryScrolling,
@@ -22,9 +21,9 @@ import { MessageService } from 'primeng/api';
 import Aura from '@primeuix/themes/aura';
 import { provideStore } from '@ngrx/store';
 import { provideEffects } from '@ngrx/effects';
-import { provideRouterStore } from '@ngrx/router-store';
 
 import { routes } from './app.routes';
+import { PermissionPreloading } from '@core/routing/permission-preloading';
 import { metaReducers, rootReducers } from '@core/state/app.state';
 import * as authEffects from '@core/state/auth/auth.effects';
 import * as tenantEffects from '@core/state/tenant/tenant.effects';
@@ -49,10 +48,9 @@ export const appConfig: ApplicationConfig = {
       // Lie les params de route aux @Input() : les composants de page n'ont
       // plus a injecter ActivatedRoute ni a s'y abonner.
       withComponentInputBinding(),
-      // Les features admin sont petites et systematiquement enchainees ; les
-      // precharger apres le rendu initial rend la navigation instantanee sans
-      // alourdir le premier chargement.
-      withPreloading(PreloadAllModules),
+      // Prechargement des seules sections autorisees, navigateur oisif : la
+      // navigation reste instantanee sans telecharger le code des autres roles.
+      withPreloading(PermissionPreloading),
       withInMemoryScrolling({ scrollPositionRestoration: 'enabled', anchorScrolling: 'enabled' }),
     ),
 
@@ -94,7 +92,6 @@ export const appConfig: ApplicationConfig = {
     // Tenant compris : sans ses effects, la liste des societes d'un
     // SUPER_ADMIN n'etait jamais chargee et le selecteur restait vide.
     provideEffects(authEffects, tenantEffects),
-    provideRouterStore(),
     ...devtoolsProviders(),
 
     { provide: ErrorHandler, useClass: GlobalErrorHandler },
