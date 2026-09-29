@@ -1,102 +1,146 @@
 # Excubia Dashboard — architecture Angular
 
 Réécriture du dashboard React. Le projet React sert de **spécification
-fonctionnelle**, pas de modèle d'implémentation.
+fonctionnelle**, pas de modèle d'implémentation ; il reste intact, en
+parallèle, jusqu'à la bascule.
 
 ## Stack et pourquoi
 
 | Choix | Raison |
 |---|---|
-| Angular **21** (pas 22) | NgRx 21 exige `@angular/core ^21` ; NgRx pour Angular 22 n'existe qu'en `22.0.0-beta.0`. Forcer la résolution de peers sur la bibliothèque d'état d'une application censée vivre des années serait exactement la dette qu'on refuse. **C'est la lib d'état qui fixe le major.** |
-| Standalone + zoneless | Pas de NgModule, pas de zone.js. La détection de changement est pilotée par les signals, ce qui va de pair avec `OnPush` partout. |
-| PrimeNG 21 (preset Aura) | Design system prêt à l'emploi, thématisé par tokens CSS. Aucune couleur en dur : tout passe par `--p-*`, donc dark/light dérivent des mêmes variables. |
-| NgRx classique | Store + Effects + Entity + Router Store + Devtools, avec façades. Alternative écartée : `@ngrx/signals` (SignalStore), nettement moins verbeux, mais le choix explicite était NgRx classique. |
+| Angular **21**, standalone, **zoneless** | Pas de NgModule ni de zone.js : la détection de changement suit les signals, `OnPush` partout. NgRx 21 fixe le major. |
+| PrimeNG 21 + `@primeuix/themes` (Aura) | Composants accessibles, thème par jetons `--p-*` : le mode sombre dérive des mêmes variables. Import par composant. |
+| NgRx **Store/Effects** — session et société seulement | État transverse, piloté par événements, lu par les guards, les intercepteurs et le socket. |
+| `@ngrx/signals` (signalStore) — une par page | État de page : créé à l'ouverture, **détruit à la fermeture** avec ses abonnements. |
+| socket.io-client | Contrat de la passerelle serveur (`mqtt-gateway/events.gateway.ts`). |
+| Chart.js **enregistré à la main** | Lignes et barres seulement (~40 kB gz), dans les chunks paresseux. Pas `p-chart`, qui embarque `chart.js/auto`. |
+| jsPDF (+ autotable) | Export PDF, **importé dynamiquement** au clic. |
+| Export tableur en **CSV** (BOM UTF-8, `;`) | `xlsx@0.18.5` sur npm porte des CVE non corrigées ; Excel ouvre ce CSV directement. |
 
-## Flux de données — sens unique
+## Couches
 
 ```
-Vue → Conteneur → Façade → Actions → Effects → API → Store → Selectors → Façade → Vue
+src/app/
+  core/      singletons transverses — ne dépend d'aucune feature
+    auth/ tokens/ http/ guards/ permissions/ errors/ state/ realtime/ routing/ layout/
+  domain/    contrats HTTP par ressource : *.api.ts, *.dto.ts, *.model.ts, *.mapper.ts
+  shared/    présentation réutilisable : ui/, labels.ts, pipes/, export/, store/
+  features/  une verticale par section : <nom>.routes.ts, <nom>.store.ts, pages/, components/
 ```
 
-**Aucun composant n'injecte le `Store`.** Ils ne connaissent que leur façade, et
-n'en voient que des `Signal`. Conséquences : la forme du state reste un détail
-interne, un test de composant n'a qu'une façade à simuler, et les templates ne
-souscrivent à rien (donc aucune fuite mémoire possible).
+Règles d'import : `features → domain | shared | core`, `domain → core/http`,
+`shared → core`. **Jamais** feature → feature. Un besoin partagé descend dans
+`domain/` (contrat) ou `shared/` (présentation).
 
-## Où vit quoi
+## Flux de données
 
-- **`core/`** — transverse : auth, HTTP, permissions, temps réel, layout, et les
-  **contrats de domaine partagés** (`companies`, `zones`, `machines`, `staff`).
-  Ces contrats sont en `core/` parce que la feature `machines` a besoin des
-  zones et des techniciens : les héberger dans leurs features respectives
-  créerait une dépendance feature → feature.
-- **`features/<nom>/`** — verticale complète : `store/`, `facades/`, `pages/`
-  (conteneurs), `components/` (présentationnels), `<nom>.routes.ts`.
-- Chaque feature est **lazy-loadée**, et son reducer + ses effects sont fournis
-  **par la route** (`provideState` / `provideEffects`) : ils ne pèsent ni dans
-  le bundle initial ni en mémoire tant que la section n'est pas ouverte.
+```
+Page ──inject──▶ FeatureStore (signalStore = la façade)
+                     │  lectures : rxMethod + switchMap      écritures : mutationRunner → Promise<boolean>
+                     ▼
+                 domain/*.api.ts ──▶ HttpClient ──▶ apiUrl → auth → tenant → error ──▶ NestJS
 
-## Signals ou NgRx ?
+socket.io ──▶ RealtimeService ──▶ LiveMachinesStore (coalescé, 1 publication/s) ──▶ computed ──▶ vues
+session   ──▶ NgRx auth / tenant (utilisateur, permissions, société pilotée)
+```
 
-| Signals (local au composant) | NgRx Store |
+- **Aucun composant n'injecte `HttpClient` ni le `Store` NgRx.** Il lit son
+  store de page (et `AuthFacade`, `TenantFacade`, `PermissionService`).
+- Les stores de page sont fournis par le **composant** (`providers: [XStore]`),
+  pas par la route : un fournisseur de route survit à la navigation, et ses
+  abonnements (rechargement au changement de société…) avec lui.
+- Écritures : `mutationRunner` (`shared/store/mutation.ts`) sert de verrou
+  (pas de double envoi), garde l'échec dans `failure`, notifie, et renvoie
+  `true`/`false` — un dialogue ne se ferme que si le serveur a accepté.
+- Aucun état dérivé stocké : regroupements, compteurs, droits sont des `computed`.
+
+### Quel état, où
+
+| État | Où |
 |---|---|
-| ouverture de dialogue, masquage d'un token, sélection courante | machines, zones, personnel, sociétés |
-| état purement visuel, sans portée hors de l'écran | donnée serveur, partagée, mise en cache |
+| Session, utilisateur, permissions | NgRx `auth` |
+| Sociétés sélectionnables, société pilotée | NgRx `tenant` |
+| Parc vivant (état mesuré, derniers relevés, mini-courbes) | `LiveMachinesStore` (racine) |
+| Demandes de validation en attente (pastille du menu) | `ValidationInbox` (racine) |
+| Données d'une page, filtres, pagination | signalStore de la page |
+| Filtres des ordres de réparation | paramètres d'URL |
+| Dialogue ouvert, onglet, brouillon | signals du composant / Reactive Forms |
+| Thème | `ThemeService` + localStorage |
 
-Aucun **état dérivé** n'est stocké : `isAuthenticated`, le regroupement des
-machines par zone, les capacités — tout se calcule dans un selecteur mémoïsé ou
-un `computed`, ce qui rend impossible qu'il contredise sa source.
+## Authentification
 
-## Isolation multi-tenant
+Le backend délivre un access token (15 min) et un refresh token (7 j) **tourné
+à chaque usage** ; réutiliser un refresh token révoque toute la famille.
 
-Le serveur reste **seul juge** (403/404). Le front en est le miroir, pour ne
-jamais proposer une action vouée à échouer :
+- Le jeton est écrit **avant** l'action `loginSucceeded`, et ne transite
+  jamais par une action NgRx (ni donc par les Devtools).
+- 401 → `RefreshTokenStrategy` (vol unique : des 401 simultanés partagent une
+  rotation), puis la requête est rejouée une fois ; échec → fin de session.
+- Chaque rotation est présentée au socket (`auth:refresh`) ; une déconnexion
+  décidée par le serveur est suivie d'**une** tentative de rafraîchissement
+  puis de reconnexion.
+- Le jeton n'est attaché qu'aux URL de l'API (jamais aux boîtiers du réseau local).
+- Devtools NgRx : build de dev uniquement (`fileReplacements`), secrets masqués.
 
-- `tenantInterceptor` ajoute `?companyId=` depuis **un seul** selecteur — c'est
-  l'équivalent client de l'extension Prisma côté serveur : la règle vit à un
-  seul endroit, aucune feature ne la réimplémente.
-- `selectActiveCompanyId` n'émet un `companyId` **que** pour un `SUPER_ADMIN` ;
-  pour tout autre rôle le serveur scope déjà, et transmettre le paramètre
-  reviendrait à demander l'accès à une autre société.
-- `PermissionService` expose des **capacités** (`machine:manage`), jamais des
-  rôles : le jour où le serveur exposera de vraies permissions, seule la table
-  `CAPABILITIES_BY_ROLE` change.
-- Les guards de route et le masquage de boutons sont de la **défense en
-  profondeur**, pas de la sécurité.
+**Limite connue** : les deux jetons sont en `localStorage` et plusieurs onglets
+ne coordonnent pas encore leur rotation (le plan prévoit Web Locks +
+BroadcastChannel, et un cookie httpOnly côté backend).
 
-## Ce que les mappers absorbent
+## Autorisations
 
-L'API porte des cicatrices que le domaine ne doit pas hériter :
+- `PermissionService` lit les `permissions[]` renvoyées par `/auth/me` — la
+  seule source ; `Permission` est l'union des clés du catalogue serveur.
+- Menu (`core/layout/navigation.ts`), guards `requirePermission(...)` et
+  préchargement lisent la **même** liste de sections.
+- `/` redirige vers la première section autorisée, sinon `/no-access`.
+- Masquer un bouton est du confort, pas de la sécurité : le serveur reste juge.
+- Actions destructives : `PasswordConfirmService.ask()` redemande le mot de
+  passe (`/auth/verify-password`). Garde-fou d'interface seulement : le serveur
+  ne lie pas la vérification à l'action.
 
-| DTO | Domaine |
-|---|---|
-| `zone` (texte) + `zoneId` + `assignedZone` | `zone: MachineZoneRef \| null` |
-| `config.jetsonIp` + `lastKnownIp` | `jetson: { lastKnownIp, isLinked }` |
-| `technicians: [{ technician: {...} }]` | `technicians: AssignedTechnician[]` |
-| `user.zone` = libellés séparés par virgules | `zoneLabels: string[]` |
-| `_count.machines` optionnel | `machineCount: number` |
+## Multi-société
 
-## Opérations RxJS — pourquoi celui-là
+`tenantScoped()` (`core/http/http-context.ts`) marque les requêtes qui
+acceptent `?companyId=` : l'intercepteur n'ajoute la société pilotée qu'à
+celles-là. Opt-in par appel parce que Joi rejette tout paramètre inconnu.
 
-- `exhaustMap` — login, suppression : un double-clic ne doit pas lancer deux
-  requêtes concurrentes.
-- `concatMap` — créations : chacune doit aboutir, dans l'ordre.
-- `switchMap` — listes : changer de société doit **annuler** le chargement
-  précédent, sinon une réponse obsolète écraserait la neuve.
-- `forkJoin` — référentiels d'affectation : nécessaires ensemble, les enchaîner
-  doublerait la latence.
+## Temps réel
+
+Le serveur émet `event:new` et `machine:update` environ toutes les 2 s **par
+machine**. `LiveMachinesStore` accumule (dernier état par machine), publie une
+fois par seconde, et ne publie rien tant que l'onglet est caché. Les
+mini-courbes lisent des tampons circulaires hors signals. Un réveil de machine
+relit **cette** machine, jamais tout le parc. `ticket:update` n'existe pas :
+les listes d'ordres se rafraîchissent sur l'action locale, toutes les 30 s
+(onglet visible) et au retour sur la fenêtre.
+
+## Performance — règles
+
+1. `OnPush`, signals, `@for … track id`, aucun appel de méthode dans les templates.
+2. Rien ne se re-rend plus d'une fois par seconde ; horloge à la minute, isolée.
+3. Minuteries et sondages suspendus quand `document.hidden`.
+4. Listes paginées côté serveur ou `virtualScroll` au-delà de 100 lignes.
+5. Graphiques, PDF, blocs secondaires : `import()` dynamique ou `@defer`.
+6. Préchargement des seules sections autorisées, navigateur oisif.
+7. Budgets de build : initial ≤ 620 kB brut (erreur à 800 kB).
+
+## Erreurs
+
+`toApiFailure` normalise toute erreur HTTP : message français sûr, `details`
+(400 de validation, un message par champ), `retryAfterSec` (429), jamais le
+détail technique d'un 5xx. Les GET sont rejoués deux fois au plus sur panne
+passagère (0/502/503/504) ; les écritures jamais.
 
 ## Limites connues, assumées
 
-- **Pas de refresh token** : l'API n'expose ni endpoint ni jeton de refresh
-  (`/auth/login` délivre un unique JWT 24 h). La décision est isolée derrière
-  `TokenRefreshStrategy` ; l'implémentation actuelle déconnecte sur 401. Le
-  jour où le backend suivra, on substitue une classe — l'intercepteur ne bouge
-  pas.
-- **Permissions déduites des rôles** : pas de table de permissions serveur.
-- **Sélection de société non persistée** : volontaire. La version React la
-  gardait en `localStorage`, ce qui produisait des 403 en cascade quand un
-  `CLIENT_ADMIN` se connectait après un super-admin sur le même navigateur.
+- `GET /machines` embarque tous les événements de chaque machine (79 Mo sur la
+  base de démo) : le chargement initial du parc est lent tant que la projection
+  serveur n'est pas allégée.
+- Pas de `ticket:update` côté serveur (voir Temps réel).
+- Caméras : flux MJPEG en `http:` direct depuis le boîtier ; indisponibles si
+  le dashboard est servi en HTTPS (proxy serveur à prévoir).
+- Sélection de société non persistée : volontaire (la version React produisait
+  des 403 en cascade quand un autre rôle se connectait sur le même navigateur).
 
 ## Commandes
 
@@ -107,37 +151,29 @@ npm run build      # build de production → dist/excubia-dashboard-ng/browser/
 npm test           # Vitest
 ```
 
+Si `.angular/cache` appartient à root (conteneur de dev), `CI=1 npm start`
+désactive le cache persistant.
+
 ## Déploiement Docker
 
-Même dispositif que le dashboard React (variante *host-build* : le bundle est
-compilé sur l'hôte, l'image ne contient que la sortie).
+Variante *host-build* : le bundle est compilé sur l'hôte, l'image ne contient
+que la sortie.
 
 ```bash
 npm ci && npm run build                 # prérequis — l'image ne compile pas
-docker network create excubia-network   # une seule fois, partagé avec backend/edge
+docker network create excubia-network   # une seule fois
 docker compose up -d --build            # → http://localhost:8089
 ```
 
-Port **8089** pour cohabiter avec le dashboard React (8088) : les deux tournent
-en parallèle sur la même API jusqu'à la parité.
+Port **8089** pour cohabiter avec le dashboard React (8088).
 
-**Une différence assumée avec le compose React.** Celui-ci fige l'URL de l'API
-dans le bundle (`VITE_API_URL` en argument de build). Ici le build de
-production cible `/api`, une origine **relative**, et nginx proxifie vers
-`BACKEND_URL` — évalué au *démarrage* du conteneur, pas à la compilation :
-
-- pas de CORS, navigateur et API partagent une origine ;
-- changer de backend ne demande plus de reconstruire le bundle ;
-- `/socket.io/` passe par le même proxy, avec les en-têtes d'upgrade WebSocket
-  (sans eux, le temps réel retomberait silencieusement en polling long).
+Le build de production cible `/api`, une origine **relative** ; nginx
+proxifie vers `BACKEND_URL`, évalué au démarrage du conteneur : pas de CORS, et
+changer de backend ne demande pas de reconstruire. `/socket.io/` passe par le
+même proxy avec les en-têtes d'upgrade WebSocket. nginx pose aussi une CSP
+stricte (`script-src 'self'`), `nosniff`, l'interdiction d'iframe, et
+`no-cache` sur `index.html`.
 
 ```bash
-# backend dans un conteneur du même réseau (défaut)
-docker compose up -d --build
-# backend resté sur l'hôte
-BACKEND_URL=http://host.docker.internal:3001 docker compose up -d --build
+BACKEND_URL=http://host.docker.internal:3001 docker compose up -d --build   # backend sur l'hôte
 ```
-
-Variante dev (`docker-compose.dev.yml`) : boîte `node:24` inactive, source
-montée, `ng serve` lancé à la main — identique à l'esprit du React, à la
-version de Node près.
