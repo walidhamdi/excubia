@@ -348,6 +348,15 @@ export class MachinesService {
     const machine = await this.findOne(machineId, user);
     if (!question.trim()) throw new BadRequestException('Question vide');
 
+    // Deux comptages plutot que de charger les collections : `findOne`
+    // n'embarque plus l'historique (voir MACHINE_VIEW).
+    const [eventsCount, openRepairOrders] = await Promise.all([
+      this.prisma.event.count({ where: { machineId: machine.id } }),
+      this.prisma.repairOrder.count({
+        where: { machineId: machine.id, status: { in: ['OPEN', 'ASSIGNED', 'IN_PROGRESS'] } },
+      }),
+    ]);
+
     return {
       answered: false,
       question,
@@ -358,10 +367,8 @@ export class MachinesService {
       // Contexte factuel, verifiable — pas une analyse.
       context: {
         machine: machine.name,
-        eventsCount: machine.events.length,
-        openRepairOrders: machine.tickets.filter((t) =>
-          ['OPEN', 'ASSIGNED', 'IN_PROGRESS'].includes(t.status),
-        ).length,
+        eventsCount,
+        openRepairOrders,
       },
     };
   }

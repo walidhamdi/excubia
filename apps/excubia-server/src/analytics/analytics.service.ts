@@ -1,6 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { TENANT_PRISMA, type TenantPrisma } from '../prisma/tenant-prisma';
 import { companyIdScope, machineCriteria } from '../auth/company-read-scope';
+import { resolveCompanyFilter } from '../auth/company-scope';
 import type { AuthUser } from '../auth/auth-user';
 
 @Injectable()
@@ -106,16 +108,11 @@ export class AnalyticsService {
       orderBy: { createdAt: 'desc' },
     });
 
-    // Événements
-    const events = await this.prisma.event.findMany({
-      where: {
-        ...(filters.from || filters.to ? { createdAt: where.createdAt } : {}),
-        ...(filters.machineId ? { machineId: filters.machineId } : {}),
-        ...(hasMachineFilter ? { machine: machineFilter } : {}),
-      },
-      include: { machine: true },
-    });
-
+    // Evenements : seulement COMPTES (total, par type, par jour). On agrege donc
+    // en base plutot que de charger chaque ligne avec sa charge JSON et sa
+    // machine : sur 30 jours de demo (~290 000 releves) l'ancienne lecture
+    // prenait plus de deux minutes et depassait le timeout du proxy.
+    const eventCounts = await this.countEvents(filters, this.rawCompanyId(user, companyId));
     // Calcul MTTR
     const resolvedTickets = tickets.filter(t => t.resolvedAt);
     const mttrValues = resolvedTickets.map(t => {
@@ -143,18 +140,16 @@ export class AnalyticsService {
     });
     const mtbf = mtbfValues.length > 0 ? Math.round(mtbfValues.reduce((a, b) => a + b, 0) / mtbfValues.length * 10) / 10 : 0;
 
-    // Alertes par type de capteur
+    // Alertes par type de capteur, et par jour (jour UTC, comme avant)
     const alertsByType: Record<string, number> = {};
-    events.forEach(e => {
-      alertsByType[e.sensorType] = (alertsByType[e.sensorType] || 0) + 1;
-    });
-
-    // Alertes par jour
     const alertsByDay: Record<string, number> = {};
-    events.forEach(e => {
-      const day = new Date(e.createdAt).toISOString().split('T')[0];
-      alertsByDay[day] = (alertsByDay[day] || 0) + 1;
-    });
+    let totalAlerts = 0;
+    for (const row of eventCounts) {
+      const n = Number(row.count);
+      alertsByType[row.sensorType] = (alertsByType[row.sensorType] || 0) + n;
+      alertsByDay[row.day] = (alertsByDay[row.day] || 0) + n;
+      totalAlerts += n;
+    }
 
     // Downtime par jour
     const downtimeByDay: Record<string, number> = {};
@@ -214,7 +209,7 @@ export class AnalyticsService {
 
     return {
       summary: {
-        totalAlerts: events.length,
+        totalAlerts,
         totalTickets: tickets.length,
         openTickets: tickets.filter(t => ['OPEN', 'ASSIGNED', 'IN_PROGRESS'].includes(t.status)).length,
         resolvedTickets: resolvedTickets.length,
@@ -229,5 +224,47 @@ export class AnalyticsService {
       machineStats,
       techStats,
     };
+  }
+
+  /**
+   * Nombre d'evenements par (jour UTC, type de capteur), filtres de la page
+   * appliques.
+   *
+   * `$queryRaw` CONTOURNE l'extension de cloisonnement tenant : le `companyId`
+   * est injecte ici explicitement. C'est la seule protection — comme dans
+   * `DowntimeService`.
+   */
+  private countEvents(
+    filters: { from?: string; to?: string; zone?: string; machineId?: string },
+    companyId: string | null,
+  ) {
+    return this.prisma.$queryRaw<Array<{ day: string; sensorType: string; count: bigint }>>`
+      SELECT
+        to_char(date_trunc('day', e."createdAt"), 'YYYY-MM-DD') AS day,
+        e."sensorType"::text AS "sensorType",
+        COUNT(*) AS count
+      FROM "Event" e
+      JOIN "Machine" m ON m."id" = e."machineId"
+      WHERE TRUE
+        ${filters.from ? Prisma.sql`AND e."createdAt" >= ${new Date(filters.from)}` : Prisma.empty}
+        ${filters.to ? Prisma.sql`AND e."createdAt" <= ${new Date(filters.to)}` : Prisma.empty}
+        ${filters.machineId ? Prisma.sql`AND e."machineId" = ${filters.machineId}` : Prisma.empty}
+        ${companyId ? Prisma.sql`AND m."companyId" = ${companyId}` : Prisma.empty}
+        ${filters.zone ? Prisma.sql`AND m."zone" = ${filters.zone}` : Prisma.empty}
+      GROUP BY 1, 2
+    `;
+  }
+
+  /**
+   * Societe a imposer dans une requete brute. `machineCriteria` ne convient
+   * PAS ici : pour un role autre que SUPER_ADMIN il renvoie `{}`, parce que
+   * l'extension tenant scope deja les requetes Prisma — ce qu'elle ne fait pas
+   * pour `$queryRaw`. Meme regle que `DowntimeService.rawCompanyId`.
+   */
+  private rawCompanyId(user: AuthUser | undefined, explicit: string | undefined): string | null {
+    if (user === undefined) return explicit ?? null;
+    resolveCompanyFilter(user, explicit); // 403 si un non-SUPER_ADMIN vise une autre societe
+    if (user.role === 'SUPER_ADMIN') return explicit ?? null;
+    return user.companyId;
   }
 }

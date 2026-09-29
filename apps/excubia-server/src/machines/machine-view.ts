@@ -100,12 +100,17 @@ export const withJetsonPresence = <T extends { jetson?: unknown | null }>(
   };
 };
 
-/** Lecture HTTP : les relations affichees, plus les collections historiques. */
-export const MACHINE_VIEW = {
-  tickets: true,
-  events: true,
-  ...DISPLAY_RELATIONS,
-} as const;
+/**
+ * Lecture HTTP : les relations affichees — SANS les collections historiques.
+ *
+ * `tickets` et `events` y figuraient, sans borne : chaque machine embarquait
+ * TOUS ses evenements. Sur la base de demo, `GET /machines` pesait 79 Mo et
+ * mettait 10 a 13 s, et `GET /machines/:id` payait le meme prix pour une
+ * seule machine. Aucun client ne les lisait (dashboard React, mobile,
+ * dashboard Angular) : les ordres et les releves ont leurs propres endpoints,
+ * pagines (`/repair-orders?machineId`, `/machines/:id/timeline`, `/events`).
+ */
+export const MACHINE_VIEW = DISPLAY_RELATIONS;
 
 /**
  * Diffusion temps reel : les memes relations AFFICHEES, sans `events` ni
