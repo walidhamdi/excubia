@@ -1,8 +1,10 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import { DatePipe, DecimalPipe } from '@angular/common';
 import { RouterLink } from '@angular/router';
+import { ButtonModule } from 'primeng/button';
 import { LiveMachinesStore } from '@core/realtime/live-machines.store';
 import { PermissionService } from '@core/permissions/permission.service';
+import { TourService } from '@core/tour/tour.service';
 import { sensorLabel } from '@domain/events/event.model';
 import { PageHeader } from '@shared/ui/page-header';
 import { StatCard } from '@shared/ui/stat-card';
@@ -12,9 +14,11 @@ import { RelativeTimePipe } from '@shared/pipes/relative-time.pipe';
 import { MachineCard } from '../../components/machine-card/machine-card';
 import { SleepBanner } from '../../components/sleep-banner/sleep-banner';
 import { DashboardAnalytics } from '../../components/dashboard-analytics/dashboard-analytics';
+import { buildDashboardTourSteps } from '../../dashboard-tour.steps';
 import { ANALYTICS_WINDOW_DAYS, DashboardStore } from '../../dashboard.store';
 
 const RECENT_EVENTS = 8;
+const DASHBOARD_TOUR_ID = 'dashboard';
 
 /**
  * Tableau de bord — vue d'ensemble en temps reel.
@@ -31,6 +35,7 @@ const RECENT_EVENTS = 8;
     DatePipe,
     DecimalPipe,
     RouterLink,
+    ButtonModule,
     PageHeader,
     StatCard,
     StatusTag,
@@ -138,9 +143,18 @@ const RECENT_EVENTS = 8;
     }
   `,
   template: `
-    <app-page-header title="Tableau de bord" subtitle="Vue d'ensemble en temps réel" />
+    <app-page-header title="Tableau de bord" subtitle="Vue d'ensemble en temps réel">
+      <p-button
+        label="Visite guidée"
+        icon="pi pi-compass"
+        severity="secondary"
+        [outlined]="true"
+        size="small"
+        (onClick)="startTour()"
+      />
+    </app-page-header>
 
-    <div class="stats">
+    <div class="stats" data-tour="stats">
       <app-stat-card label="Machines" [value]="machineCount()" />
       <app-stat-card
         label="Ordres ouverts"
@@ -160,7 +174,7 @@ const RECENT_EVENTS = 8;
     </div>
 
     @if (sleeping().length) {
-      <app-sleep-banner [machines]="sleeping()" />
+      <app-sleep-banner data-tour="sleep-banner" [machines]="sleeping()" />
     }
 
     @if (live.failure() && !live.loaded()) {
@@ -168,7 +182,7 @@ const RECENT_EVENTS = 8;
     } @else if (!live.loaded()) {
       <app-loading-state [rows]="4" />
     } @else {
-      <div class="machines">
+      <div class="machines" data-tour="machines">
         @for (card of cards(); track card.machine.id) {
           <app-machine-card
             [machine]="card.machine"
@@ -185,7 +199,7 @@ const RECENT_EVENTS = 8;
 
     <div class="columns">
       @if (canReadOrders()) {
-        <section class="panel" aria-labelledby="orders-title">
+        <section class="panel" aria-labelledby="orders-title" data-tour="orders">
           <div class="panel-head">
             <h2 id="orders-title">Ordres de réparation par machine</h2>
             <a routerLink="/repair-orders">Tous les ordres</a>
@@ -223,7 +237,7 @@ const RECENT_EVENTS = 8;
         </section>
       }
 
-      <section class="panel" aria-labelledby="events-title">
+      <section class="panel" aria-labelledby="events-title" data-tour="events">
         <div class="panel-head">
           <h2 id="events-title">Relevés récents</h2>
         </div>
@@ -248,20 +262,22 @@ const RECENT_EVENTS = 8;
     </div>
 
     @if (canReadAnalytics()) {
-      <div class="section-title">
-        <h2>Analytique — {{ windowDays }} derniers jours</h2>
-      </div>
-      @defer (on viewport) {
-        <app-dashboard-analytics
-          [kpis]="store.kpis()"
-          [ml]="store.ml()"
-          [failureMessage]="store.kpisFailure()?.message ?? null"
-          (shown)="store.requestAnalytics()"
-          (retry)="store.loadKpis(null)"
-        />
-      } @placeholder {
-        <app-loading-state [rows]="3" />
-      }
+      <section data-tour="analytics">
+        <div class="section-title">
+          <h2>Analytique — {{ windowDays }} derniers jours</h2>
+        </div>
+        @defer (on viewport) {
+          <app-dashboard-analytics
+            [kpis]="store.kpis()"
+            [ml]="store.ml()"
+            [failureMessage]="store.kpisFailure()?.message ?? null"
+            (shown)="store.requestAnalytics()"
+            (retry)="store.loadKpis(null)"
+          />
+        } @placeholder {
+          <app-loading-state [rows]="3" />
+        }
+      </section>
     }
   `,
 })
@@ -269,12 +285,17 @@ export class DashboardPage {
   protected readonly store = inject(DashboardStore);
   protected readonly live = inject(LiveMachinesStore);
   private readonly permissions = inject(PermissionService);
+  private readonly tour = inject(TourService);
   protected readonly canReadOrders = this.permissions.can('ticket:read');
   protected readonly canReadAnalytics = this.permissions.can('analytics:read');
   protected readonly windowDays = ANALYTICS_WINDOW_DAYS;
 
   constructor() {
     this.live.ensureLoaded();
+  }
+
+  protected startTour(): void {
+    this.tour.start(DASHBOARD_TOUR_ID, buildDashboardTourSteps());
   }
 
   protected readonly machineCount = computed(() => this.live.machines().length);

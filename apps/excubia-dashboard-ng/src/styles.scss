@@ -37,3 +37,67 @@
     width: 100%;
   }
 }
+
+/*
+ * Visite guidee (driver.js) alignee sur le theme PrimeNG courant (clair/sombre).
+ * Volontairement HORS couche : driver.css est charge sans couche, et une regle
+ * non-couchee l'emporte toujours sur `@layer app`. Le prefixe `.driver-popover`
+ * suffit a battre ses selecteurs a une seule classe.
+ */
+.driver-popover {
+  --driver-popover-font-family: inherit;
+  background: var(--p-content-background);
+  color: var(--p-text-color);
+  border: 1px solid var(--p-content-border-color);
+  border-radius: var(--p-content-border-radius);
+
+  .driver-popover-title {
+    font-size: 1.05rem;
+    font-weight: 600;
+    color: var(--p-text-color);
+  }
+  .driver-popover-description,
+  .driver-popover-progress-text {
+    color: var(--p-text-muted-color);
+  }
+  .driver-popover-close-btn {
+    color: var(--p-text-muted-color);
+  }
+  .driver-popover-close-btn:hover,
+  .driver-popover-close-btn:focus {
+    color: var(--p-text-color);
+  }
+  .driver-popover-footer-btn {
+    padding: 0.35rem 0.75rem;
+    font-size: 0.8125rem;
+    text-shadow: none;
+    border-radius: var(--p-content-border-radius);
+    border: 1px solid var(--p-primary-color);
+    background: transparent;
+    color: var(--p-primary-color);
+  }
+  .driver-popover-next-btn {
+    background: var(--p-primary-color);
+    color: var(--p-primary-contrast-color);
+  }
+  .driver-popover-prev-btn:hover,
+  .driver-popover-prev-btn:focus {
+    background: var(--p-content-hover-background);
+  }
+  .driver-popover-next-btn:hover,
+  .driver-popover-next-btn:focus {
+    background: var(--p-primary-hover-color);
+  }
+  .driver-popover-arrow-side-left {
+    border-left-color: var(--p-content-background);
+  }
+  .driver-popover-arrow-side-right {
+    border-right-color: var(--p-content-background);
+  }
+  .driver-popover-arrow-side-top {
+    border-top-color: var(--p-content-background);
+  }
+  .driver-popover-arrow-side-bottom {
+    border-bottom-color: var(--p-content-background);
+  }
+}
