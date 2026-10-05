@@ -1,4 +1,13 @@
-import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  Injector,
+  afterNextRender,
+  computed,
+  effect,
+  inject,
+  untracked,
+} from '@angular/core';
 import { DatePipe, DecimalPipe } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { ButtonModule } from 'primeng/button';
@@ -290,12 +299,26 @@ export class DashboardPage {
   protected readonly canReadAnalytics = this.permissions.can('analytics:read');
   protected readonly windowDays = ANALYTICS_WINDOW_DAYS;
 
+  private readonly injector = inject(Injector);
+  private autoStartChecked = false;
+
   constructor() {
     this.live.ensureLoaded();
+
+    // Visite automatique apres connexion : attend que les cartes machines
+    // soient rendues (ou l'echec affiche), sinon l'etape "Parc" serait ecartee.
+    effect(() => {
+      const ready = this.live.loaded() || !!this.live.failure();
+      if (!ready || this.autoStartChecked) return;
+      this.autoStartChecked = true;
+      if (untracked(() => this.tour.consumeAutoStart(DASHBOARD_TOUR_ID))) {
+        afterNextRender(() => this.startTour(), { injector: this.injector });
+      }
+    });
   }
 
   protected startTour(): void {
-    this.tour.start(DASHBOARD_TOUR_ID, buildDashboardTourSteps());
+    void this.tour.start(DASHBOARD_TOUR_ID, buildDashboardTourSteps());
   }
 
   protected readonly machineCount = computed(() => this.live.machines().length);

@@ -88,6 +88,23 @@
   .driver-popover-next-btn:focus {
     background: var(--p-primary-hover-color);
   }
+  .tour-dismiss {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: 0.875rem;
+    font-size: 0.8125rem;
+    color: var(--p-text-muted-color);
+    cursor: pointer;
+    user-select: none;
+  }
+  .tour-dismiss input {
+    margin: 0;
+    width: 1rem;
+    height: 1rem;
+    accent-color: var(--p-primary-color);
+    cursor: pointer;
+  }
   .driver-popover-arrow-side-left {
     border-left-color: var(--p-content-background);
   }

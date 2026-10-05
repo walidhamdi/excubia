@@ -6,6 +6,7 @@ import { AuthApiService } from '@core/auth/auth-api.service';
 import { TokenStore } from '@core/tokens/token-store';
 import { toApiFailure } from '@core/errors/http-failure.mapper';
 import { RealtimeService } from '@core/realtime/realtime.service';
+import { TourService } from '@core/tour/tour.service';
 import { authActions } from './auth.actions';
 
 /**
@@ -36,11 +37,19 @@ export const login$ = createEffect(
   { functional: true },
 );
 
+/**
+ * Arme aussi la visite guidee : elle demarre a chaque CONNEXION (pas a la
+ * restauration de session d'un rechargement) tant que l'utilisateur ne l'a
+ * pas ecartee.
+ */
 export const redirectAfterLogin$ = createEffect(
-  (actions$ = inject(Actions), router = inject(Router)) =>
+  (actions$ = inject(Actions), router = inject(Router), tour = inject(TourService)) =>
     actions$.pipe(
       ofType(authActions.loginSucceeded),
-      tap(() => void router.navigate(['/'])),
+      tap(() => {
+        tour.armAutoStart();
+        void router.navigate(['/']);
+      }),
     ),
   { functional: true, dispatch: false },
 );
