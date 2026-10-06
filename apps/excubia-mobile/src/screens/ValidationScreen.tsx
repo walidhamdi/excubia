@@ -7,6 +7,7 @@ import { s } from '../styles'
 import type { ValidationRequest } from '../hooks/useValidationRequests'
 import type { User } from '../types/domain'
 import type { ScreenName } from '../navigation/screens'
+import { ago } from '../utils/time'
 
 /**
  * « À valider » — les questions posées au technicien sur SES machines.
@@ -49,14 +50,6 @@ const METRIC_LABEL: Record<string, string> = {
   FUSION: '🔗 Fusion',
 }
 
-/** « il y a 3 min » — repère plus utile qu'une heure absolue dans un atelier. */
-const ago = (iso: string): string => {
-  const min = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000))
-  if (min < 1) return "à l'instant"
-  if (min < 60) return `il y a ${min} min`
-  const h = Math.round(min / 60)
-  return h < 24 ? `il y a ${h} h` : `il y a ${Math.round(h / 24)} j`
-}
 
 export function ValidationScreen({
   user, requests, loading, error, onRefresh, onAnswer, setScreen,

@@ -16,8 +16,11 @@ export function useZoneSubscription(user: User | null) {
     const zones = user.zone.split(',').map(z => z.trim()).filter(Boolean)
     // Si plusieurs zones, on rejoint la première (Socket.IO room unique)
     // Phase 2 : émettre plusieurs join:zone si nécessaire
-    if (zones.length > 0) {
-      socket.emit('join:zone', zones[0])
-    }
+    if (zones.length === 0) return
+    // Les rooms sont perdues à chaque reconnexion : on rejoint à chaque connect.
+    const join = () => socket.emit('join:zone', zones[0])
+    if (socket.connected) join()
+    socket.on('connect', join)
+    return () => { socket.off('connect', join) }
   }, [user])
 }

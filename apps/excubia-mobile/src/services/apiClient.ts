@@ -51,4 +51,5 @@ export const api = {
   get: (path: string, token?: string) => send(path, {}, token),
   put: (path: string, data: any, token?: string) =>
     send(path, { method: 'PUT', headers: JSON_HEADERS, body: JSON.stringify(data) }, token),
+  del: (path: string, token?: string) => send(path, { method: 'DELETE' }, token),
 }

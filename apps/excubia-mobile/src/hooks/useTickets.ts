@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from 'react'
 import { Alert } from 'react-native'
 import * as ImagePicker from 'expo-image-picker'
-import { fetchTickets, fetchTicket, acceptTicket, resolveTicket } from '../services/ticketsService'
+import { fetchTickets, fetchTicket, acceptTicket, resolveTicket, declineTicket } from '../services/ticketsService'
 import { uploadPhoto, uploadAudio } from '../services/uploadService'
 import {
   INITIAL_INTERVENTION_FORM, isInterventionComplete, type InterventionFormState,
@@ -52,6 +52,16 @@ export function useTickets(token: string, user: User | null) {
     setTickets(await fetchTickets(token))
     Alert.alert(titre, message)
   }, [token, user])
+
+  /** « Je ne peux pas intervenir ». Le refus du serveur est montré tel quel. */
+  const decline = useCallback(async (ticketId: string) => {
+    try {
+      await declineTicket(ticketId, token)
+      Alert.alert('Noté', "Vous ne serez plus relancé pour cette alerte.")
+    } catch (e) {
+      Alert.alert('Impossible', (e as Error).message)
+    }
+  }, [token])
 
   const submitReport = useCallback(async (onDone: () => void) => {
     // Le garde-fou vit dans le TYPE, pas dans l'écran : le bouton est déjà
@@ -113,6 +123,8 @@ export function useTickets(token: string, user: User | null) {
   const myTickets = useMemo(() => tickets.filter(t => {
     if (!user) return false
     if (t.assignedTo?.id === user.id) return true
+    // Alerte par l'echelle d'escalade (niveau 1 ou suivant) : c'est a lui, zone ou pas.
+    if (t.status === 'OPEN' && t.escalations?.some(e => e.userId === user.id)) return true
     const userZones = (user.zone || '').split(',').map((z: string) => z.trim())
     if (t.status === 'OPEN' && t.machine?.zone && userZones.includes(t.machine.zone)) return true
     return false
@@ -135,7 +147,7 @@ export function useTickets(token: string, user: User | null) {
     selectedTicket, setSelectedTicket,
     reportForm, setReportForm,
     myTickets, openCount, inProgressCount,
-    loadTickets, takeCharge, submitReport, pickImage, requestReinforcement,
+    loadTickets, takeCharge, submitReport, pickImage, requestReinforcement, decline,
     reset,
   }
 }

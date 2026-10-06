@@ -5,12 +5,14 @@ import { C, priorityColor, statusColor } from '../constants/colors'
 import { s } from '../styles'
 import { getSleepState, fmtSleepRemaining } from '../utils/sleepState'
 import { fetchTicket } from '../services/ticketsService'
-import type { Machine, Ticket, User } from '../types/domain'
+import { duration } from '../utils/time'
+import type { EscalationSummary, Machine, Ticket, User } from '../types/domain'
 import type { ScreenName } from '../navigation/screens'
 
 export function TicketsListScreen({
   user, connected, myTickets, openCount, inProgressCount, token,
   loadTickets, setSelectedTicket, setScreen, onLogout, pendingValidations = 0,
+  escalations = [], onOpenEscalation,
 }: {
   user: User | null
   connected: boolean
@@ -24,6 +26,9 @@ export function TicketsListScreen({
   onLogout: () => void
   /** Nombre de questions en attente — la pastille du bouton « À valider ». */
   pendingValidations?: number
+  /** Alertes escaladées jusqu'à moi (contrôleur, directeur). */
+  escalations?: EscalationSummary[]
+  onOpenEscalation?: (ticketId: string) => void
 }) {
     return (
       <View style={s.container}>
@@ -66,6 +71,38 @@ export function TicketsListScreen({
             </View>
             <Text style={{ color: C.am, fontSize: 20 }}>›</Text>
           </TouchableOpacity>
+        )}
+
+        {/* Alertes escaladees jusqu'a moi. EN TETE, avant tout le reste : ce
+            sont des pannes que personne n'a prises, et c'est pour cela qu'elles
+            arrivent ici. */}
+        {escalations.length > 0 && (
+          <View style={{ marginHorizontal: 16, marginTop: 16 }}>
+            <Text style={{ color: C.rd, fontSize: 11, fontWeight: '700', marginBottom: 6 }}>
+              ⚠️ ALERTES ESCALADÉES ({escalations.length})
+            </Text>
+            {escalations.map(e => {
+              const color = e.acknowledgedBy ? C.cy : e.exhaustedAt ? C.rd : C.am
+              return (
+                <TouchableOpacity
+                  key={e.repairOrderId}
+                  onPress={() => onOpenEscalation?.(e.repairOrderId)}
+                  style={[s.ticketCard, { borderLeftColor: color, backgroundColor: `${color}12` }]}
+                >
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                    <Text style={s.ticketMachine}>{e.machine.name}</Text>
+                    <Text style={{ color, fontSize: 13, fontWeight: '700' }}>{duration(e.minutesWithoutResponse)}</Text>
+                  </View>
+                  <Text style={s.ticketDesc} numberOfLines={1}>{e.description}</Text>
+                  <Text style={{ color, fontSize: 11, marginTop: 4 }}>
+                    {e.acknowledgedBy
+                      ? `✋ ${e.acknowledgedBy.name} s'en occupe`
+                      : `Techniciens sans réponse · ${e.currentLevelName ?? `niveau ${e.currentLevel}`} ${e.attempt}/${e.maxAttempts}`}
+                  </Text>
+                </TouchableOpacity>
+              )
+            })}
+          </View>
         )}
 
         {/* Stats */}

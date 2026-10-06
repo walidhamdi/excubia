@@ -16,7 +16,7 @@ import type { InterventionFormState } from '../types/reportForm.types'
  * On ne change pas le contrat global — on le durcit ici, là où un faux succès
  * envoie quelqu'un sur une machine pour rien.
  */
-const refusSiErreur = (corps: any): any => {
+export const refusSiErreur = (corps: any): any => {
   if (corps && typeof corps === 'object' && typeof corps.statusCode === 'number' && corps.statusCode >= 400) {
     const m = corps.message
     throw new Error(Array.isArray(m) ? m.join(' · ') : m || 'Le serveur a refusé la demande.')
@@ -100,4 +100,13 @@ export async function resolveTicket(
   }
 
   refusSiErreur(await api.put(`/tickets/${ticketId}/resolve`, body, token))
+}
+
+/**
+ * « Je ne peux pas intervenir ». Le technicien n'est plus relancé pour cette
+ * alerte ; quand tous ceux du niveau 1 ont refusé, le contrôleur est alerté
+ * tout de suite.
+ */
+export async function declineTicket(ticketId: string, token: string): Promise<void> {
+  refusSiErreur(await api.post(`/tickets/${ticketId}/decline`, {}, token))
 }

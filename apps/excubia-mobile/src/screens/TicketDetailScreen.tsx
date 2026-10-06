@@ -10,7 +10,7 @@ import type { Ticket, User } from '../types/domain'
 import type { ScreenName } from '../navigation/screens'
 
 export function TicketDetailScreen({
-  selectedTicket, user, token, setScreen, setReportForm, takeCharge, requestReinforcement,
+  selectedTicket, user, token, setScreen, setReportForm, takeCharge, requestReinforcement, decline,
 }: {
   selectedTicket: Ticket
   user: User | null
@@ -19,10 +19,11 @@ export function TicketDetailScreen({
   setReportForm: React.Dispatch<React.SetStateAction<InterventionFormState>>
   takeCharge: (id: string) => Promise<void>
   requestReinforcement: () => Promise<void>
+  decline: (id: string) => Promise<void>
 }) {
   const t = selectedTicket
   const isAssignedToMe = t.assignedTo?.id === user?.id
-  const canTakeCharge = t.status === 'OPEN'
+  const canTakeCharge = t.status === 'OPEN' || t.status === 'REOPENED'
   const canResolve = isAssignedToMe && (t.status === 'IN_PROGRESS' || t.status === 'ASSIGNED')
 
     return (
@@ -139,6 +140,22 @@ export function TicketDetailScreen({
               {canTakeCharge && (
                 <TouchableOpacity style={[s.btnAction, { backgroundColor: C.cy }]} onPress={() => takeCharge(t.id)}>
                   <Text style={s.btnActionText}>👤 Prendre en charge</Text>
+                </TouchableOpacity>
+              )}
+
+              {/* Dire non tout de suite plutot que laisser courir le delai : quand
+                  tous les techniciens ont refuse, le controleur est alerte sans
+                  attendre. */}
+              {canTakeCharge && (
+                <TouchableOpacity
+                  style={[s.btnAction, { backgroundColor: C.s2, borderWidth: 1, borderColor: C.rd }]}
+                  onPress={() => Alert.alert(
+                    'Je ne peux pas intervenir',
+                    "Vous ne serez plus relancé pour cette alerte. Si personne ne peut, votre responsable est prévenu tout de suite.",
+                    [{ text: 'Annuler', style: 'cancel' }, { text: 'Confirmer', style: 'destructive', onPress: () => decline(t.id) }],
+                  )}
+                >
+                  <Text style={[s.btnActionText, { color: C.rd }]}>🚫 Je ne peux pas intervenir</Text>
                 </TouchableOpacity>
               )}
 

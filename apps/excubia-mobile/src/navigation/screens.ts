@@ -8,4 +8,4 @@
  * surface). This file exists to give the in-app routing a single source of
  * truth that the future migration can target.
  */
-export type ScreenName = 'login' | 'tickets' | 'ticket-detail' | 'report' | 'camera' | 'validation'
+export type ScreenName = 'login' | 'tickets' | 'ticket-detail' | 'report' | 'camera' | 'validation' | 'escalation'

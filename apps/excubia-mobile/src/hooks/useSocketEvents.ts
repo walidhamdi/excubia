@@ -33,19 +33,24 @@ export function useSocketEvents({
   const [connected, setConnected] = useState(false)
 
   useEffect(() => {
-    socket.on('connect', () => setConnected(true))
-    socket.on('disconnect', () => setConnected(false))
-    socket.on('ticket:new', (t: Ticket) => {
-      setTickets(prev => [t, ...prev])
-      Vibration.vibrate(500)
-      Alert.alert('🔴 Nouvelle alerte', `${t.machine?.name}\n${t.errorCode ? '#' + t.errorCode : ''} ${t.description || ''}`)
-    })
-    socket.on('ticket:update', (t: Ticket) => {
+    // Une (re)connexion peut avoir manqué des évènements : on relit la liste.
+    const onConnect = () => { setConnected(true); loadTickets() }
+    const onDisconnect = () => setConnected(false)
+    const onTicketNew = (t: Ticket) => {
+      setTickets(prev => [t, ...prev.filter(x => x.id !== t.id)])
+      // Le serveur émet AVANT de poser l'échelle d'escalade (dont dépend
+      // « mes tickets ») : on relit la liste un peu après.
+      // ponytail: délai fixe, un évènement serveur post-escalade si 1,5 s ne suffit pas
+      setTimeout(loadTickets, 1500)
+      // L'alerte sonore vient de `escalation:update` (useEscalations), qui
+      // ne réveille que le niveau 1 — ici, tout le monde reçoit l'ordre.
+    }
+    const onTicketUpdate = (t: Ticket) => {
       setTickets(prev => prev.map(x => x.id === t.id ? t : x))
       if (selectedTicket?.id === t.id) setSelectedTicket(t)
-    })
+    }
     // Wake events ciblés par zone (mobile reçoit uniquement sa/ses zone(s))
-    socket.on('wake:pending:zone', (data: any) => {
+    const onWakePending = (data: any) => {
       Vibration.vibrate([0, 500, 200, 500])
       Alert.alert(
         '⏰ Décision attendue',
@@ -59,16 +64,27 @@ export function useSocketEvents({
       )
       // Refresh tickets pour reflect machine state
       loadTickets()
-    })
-    socket.on('wake:done:zone', (data: any) => {
+    }
+    const onWakeDone = (data: any) => {
       const isAuto = data.wakeMethod === 'AUTO_TIMEOUT'
       if (isAuto) {
         Vibration.vibrate(300)
         Alert.alert('⚠️ Réveil automatique', `${data.machineName} (${data.zone})\nRéveillée par timeout sans réponse.`)
       }
       loadTickets()
-    })
-    return () => { socket.removeAllListeners() }
+    }
+    const handlers: [string, (...args: any[]) => void][] = [
+      ['connect', onConnect],
+      ['disconnect', onDisconnect],
+      ['ticket:new', onTicketNew],
+      ['ticket:update', onTicketUpdate],
+      ['wake:pending:zone', onWakePending],
+      ['wake:done:zone', onWakeDone],
+    ]
+    handlers.forEach(([event, fn]) => socket.on(event, fn))
+    // Retrait CIBLÉ : `removeAllListeners()` emportait aussi les écouteurs des
+    // autres hooks (validation, escalade) à chaque changement de sélection.
+    return () => { handlers.forEach(([event, fn]) => socket.off(event, fn)) }
   }, [selectedTicket])
 
   return { connected }

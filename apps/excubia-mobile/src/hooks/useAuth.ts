@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../services/apiClient'
-import { clearSession, getRefreshToken, setSession, setSessionLostHandler } from '../services/session'
+import { clearSession, getRefreshToken, restoreSession, setSession, setSessionLostHandler } from '../services/session'
+import { socket } from '../services/socket'
 import type { User } from '../types/domain'
 
 export type LoginForm = { email: string; password: string }
@@ -49,6 +50,15 @@ export function useAuth() {
     }
   }
 
+  /** Démarrage à froid : rouvre la session persistée, sans repasser par le login. */
+  const restore = async (): Promise<LoginResult> => {
+    const restored = await restoreSession()
+    if (!restored?.user?.id) return { ok: false, error: '' }
+    setToken(restored.token)
+    setUser(restored.user)
+    return { ok: true, token: restored.token, user: restored.user }
+  }
+
   const logout = () => {
     // Déconnexion RÉELLE côté serveur : la famille de refresh tokens est
     // révoquée. Sans cet appel, oublier le jeton en mémoire laisserait la
@@ -68,5 +78,12 @@ export function useAuth() {
     return () => setSessionLostHandler(null)
   }, [])
 
-  return { token, user, loginForm, setLoginForm, loginError, login, logout }
+  // Temps réel : ouvert tant qu'une session existe. Le jeton React ne suit pas
+  // les renouvellements, mais le socket relit celui de `session.ts`.
+  useEffect(() => {
+    if (token) socket.connect()
+    else socket.disconnect()
+  }, [token])
+
+  return { restore, token, user, loginForm, setLoginForm, loginError, login, logout }
 }
