@@ -1,6 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { TENANT_PRISMA, type TenantPrisma } from '../prisma/tenant-prisma';
 import { MachineStateRecorderService } from '../machine-state/machine-state-recorder.service';
+import { IngestTargetCache } from '../cache/ingest-target-cache.service';
+import { MachineUpdateBroadcaster } from '../mqtt-gateway/machine-update-broadcaster';
 
 /**
  * Owns the sleep / wake / wake-extend state machine and the per-machine sleep
@@ -15,6 +17,9 @@ import { MachineStateRecorderService } from '../machine-state/machine-state-reco
 export class MachineSleepWakeService {
   constructor(@Inject(TENANT_PRISMA) private prisma: TenantPrisma,
     private readonly stateRecorder: MachineStateRecorderService,
+    // `sleepMode` est lu par l'ingestion pour taire une machine endormie.
+    private readonly targets: IngestTargetCache,
+    private readonly broadcaster: MachineUpdateBroadcaster,
   ) {}
 
   /** Notifie l'enregistreur de periodes. Jamais attendu, ne leve jamais. */
@@ -59,6 +64,8 @@ export class MachineSleepWakeService {
           wakeBy: null,
         },
       });
+      await this.targets.invalidateAll();
+      await this.broadcaster.broadcast(id);
       this.notify(id, true);
       return updated;
     } else {
@@ -96,6 +103,8 @@ export class MachineSleepWakeService {
         wakePendingSince: null,
       },
     });
+    await this.targets.invalidateAll();
+    await this.broadcaster.broadcast(id);
     this.notify(id, false);
     return updated;
   }
@@ -129,6 +138,7 @@ export class MachineSleepWakeService {
         wakeBy: userId || null,
       },
     });
+    await this.broadcaster.broadcast(id);
     this.notify(id, false);
     return updated;
   }

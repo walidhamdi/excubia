@@ -6,6 +6,8 @@ import { EventsGateway } from '../mqtt-gateway/events.gateway';
 import { PrismaService } from '../prisma/prisma.service';
 import { MachineStateRecorderService } from './machine-state-recorder.service';
 import { MachineStateRegistry } from './machine-state-registry';
+import { ConfigService } from '@nestjs/config';
+import { InvalidationBus } from '../redis/invalidation-bus';
 
 /**
  * Le câblage de l'enregistreur résout-il, et se comporte-t-il quand la base ne
@@ -60,6 +62,13 @@ describe('MachineStateRecorderService', () => {
             emitMachineState: (companyId: string, payload: any) =>
               emitted.push({ companyId, ...payload }),
           },
+        },
+        // Bus local (sans Redis) et processus qui INGERE : le cas d'une
+        // instance unique, celui que ces tests decrivent.
+        { provide: InvalidationBus, useValue: new InvalidationBus(null) },
+        {
+          provide: ConfigService,
+          useValue: new ConfigService({ ingestion: { enabled: true } }),
         },
       ],
     }).compile();

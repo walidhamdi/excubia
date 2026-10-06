@@ -6,6 +6,8 @@ import { AppModule } from './app.module';
 import { buildAppLogger } from './common/app-logger';
 import { assertEveryRouteMapped } from './rbac/route-coverage';
 import type { AppConfig } from './config/configuration';
+import { RedisIoAdapter } from './redis/redis-io.adapter';
+import { REDIS_CLIENT, type RedisClient } from './redis/redis.tokens';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, { bufferLogs: true });
@@ -104,6 +106,12 @@ async function bootstrap() {
   // Le routage n'existe qu'apres `init()`. La verification precede `listen()` :
   // si une route n'est pas declaree, le serveur ne repond a personne plutot que
   // de servir un trou d'autorisation.
+  // socket.io a travers Redis quand il est configure : sans cela, un
+  // evenement emis par un replica n'atteint pas les sockets des autres.
+  const redis = app.get<RedisClient>(REDIS_CLIENT);
+  app.useWebSocketAdapter(new RedisIoAdapter(app, redis));
+  if (redis) logger.log('socket.io partage entre replicas via Redis');
+
   await app.init();
   assertEveryRouteMapped(app);
 

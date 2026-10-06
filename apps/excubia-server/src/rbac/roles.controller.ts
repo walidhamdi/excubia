@@ -76,6 +76,12 @@ export class RolesController {
   }
 
   @RequirePermission('role:manage')
+  @Post(':id/reset')
+  reset(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.roles.resetSystemRole(id, user);
+  }
+
+  @RequirePermission('role:manage')
   @Delete(':id')
   remove(@Param('id') id: string, @CurrentUser() user: AuthUser) {
     return this.roles.remove(id, user);

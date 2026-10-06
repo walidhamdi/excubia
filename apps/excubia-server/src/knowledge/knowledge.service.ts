@@ -53,13 +53,18 @@ export class KnowledgeService {
     const kb = await this.requireOwned(id);
     if (!kb) return [];
 
-    // Récupérer tous les tickets résolus avec ce errorCode
+    // Les tickets résolus avec ce errorCode, sur les machines de CETTE fiche :
+    // même type et même marque quand la fiche les porte (EXCUBIA-46).
+    const machineFilter = {
+      ...(kb.machineType && { type: kb.machineType }),
+      ...(kb.brand && { brand: kb.brand }),
+    };
     const tickets = await this.prisma.repairOrder.findMany({
       where: {
         errorCode: kb.errorCode,
         status: { in: ['RESOLVED', 'VERIFIED', 'CLOSED'] },
         report: { not: null },
-        ...(kb.brand && { machine: { brand: kb.brand } }),
+        ...(Object.keys(machineFilter).length && { machine: machineFilter }),
       },
       include: {
         machine: true,

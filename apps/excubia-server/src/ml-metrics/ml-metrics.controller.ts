@@ -8,11 +8,9 @@ import { MlMetricsService } from './ml-metrics.service';
 /**
  * Ce que le modele ML fait, mesure sur ce qui est REELLEMENT en base.
  *
- * Permission `analytics:read` REUTILISEE et non `ml:read`, pour la raison deja
- * ecrite dans `downtime.controller.ts` : une cle nouvelle renverrait 403 a tout
- * le monde — y compris aux roles admin existants — tant que
- * `rbac/permissions.catalog.ts` ET la resynchronisation des roles systeme
- * n'auraient pas ete edites tous les deux.
+ * Tout ce qui decrit le modele IA est reserve a l'exploitant : les deux routes
+ * exigent `systemhealth:read`, permission de portee PLATEFORME (SUPER_ADMIN
+ * seul). `analytics:read`, detenu par tous les roles, l'ouvrait aux societes.
  *
  * `companyId` n'a d'effet que pour un SUPER_ADMIN : c'est le selecteur de
  * societe du dashboard, comme sur `/analytics` et `/downtime`.
@@ -21,7 +19,7 @@ import { MlMetricsService } from './ml-metrics.service';
 export class MlMetricsController {
   constructor(private readonly metrics: MlMetricsService) {}
 
-  @RequirePermission('analytics:read')
+  @RequirePermission('systemhealth:read')
   @Get('accuracy')
   accuracy(
     @CurrentUser() user: AuthUser,
@@ -34,6 +32,18 @@ export class MlMetricsController {
       { ...this.window(from, to), machineId, companyId },
       user,
     );
+  }
+
+  /**
+   * Lie ? Repond ? — sondee toutes les 10 s par la page Sante systeme, d'ou
+   * `systemhealth:read` et non `analytics:read`. Route separee de
+   * `/analytics/health` : un sidecar lent (delai de 2 s) ne doit pas retarder
+   * le reste de la page.
+   */
+  @RequirePermission('systemhealth:read')
+  @Get('status')
+  status(@CurrentUser() user: AuthUser, @Query('companyId') companyId?: string) {
+    return this.metrics.status(user, companyId);
   }
 
   /**

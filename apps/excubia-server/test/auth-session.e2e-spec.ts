@@ -16,6 +16,7 @@ import { PrismaClient } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
 import request from 'supertest';
 import { LoginAttemptRegistry } from '../src/auth/login-attempt.registry';
+import { systemRoleId } from './role-fixtures';
 
 const TEST_DATABASE_URL = process.env.DATABASE_URL_TEST;
 const describeWithDb = TEST_DATABASE_URL ? describe : describe.skip;
@@ -69,7 +70,7 @@ describeWithDb('Sessions & durcissement auth (e2e)', () => {
         companyId: company.id,
         // Depuis RBAC v2, un compte sans role n'a AUCUNE permission : tout lui
         // repondrait 403, y compris avant la validation du corps.
-        roleId: (await prisma.accessRole.findUnique({ where: { slug: 'client_admin' } }))!.id,
+        roleId: await systemRoleId(prisma, company.id, 'client_admin'),
       },
     });
     ids.company = company.id;
@@ -91,7 +92,7 @@ describeWithDb('Sessions & durcissement auth (e2e)', () => {
   // exactement le comportement attendu d'une usine derriere un NAT unique.
   beforeEach(async () => {
     await prisma.refreshToken.deleteMany({});
-    attempts.reset();
+    await attempts.reset();
   });
 
   // -------------------------------------------------------------------------
@@ -240,7 +241,7 @@ describeWithDb('Sessions & durcissement auth (e2e)', () => {
           name: 'Autre', email: `autre-${Date.now()}@test.local`,
           password: await bcrypt.hash(PASSWORD, 12),
           role: 'TECHNICIAN', companyId: ids.company,
-          roleId: (await prisma.accessRole.findUnique({ where: { slug: 'technician' } }))!.id,
+          roleId: await systemRoleId(prisma, ids.company, 'technician'),
         },
       });
       const attacker = (await login(other.email).expect(201)).body;
@@ -317,7 +318,7 @@ describeWithDb('Sessions & durcissement auth (e2e)', () => {
           name: 'Verrou', email,
           password: await bcrypt.hash(PASSWORD, 12),
           role: 'TECHNICIAN', companyId: ids.company,
-          roleId: (await prisma.accessRole.findUnique({ where: { slug: 'technician' } }))!.id,
+          roleId: await systemRoleId(prisma, ids.company, 'technician'),
         },
       });
 

@@ -24,6 +24,7 @@ import { LoginAttemptRegistry } from '../src/auth/login-attempt.registry';
 import { EscalationService } from '../src/escalation/escalation.service';
 import { EscalationCronService } from '../src/escalation/escalation-cron.service';
 import { PushService } from '../src/validation/push.service';
+import { systemRoleId } from './role-fixtures';
 
 const URL = process.env.DATABASE_URL_TEST;
 const d = URL ? describe : describe.skip;
@@ -64,12 +65,11 @@ d('Le parcours du terrain, de bout en bout (e2e)', () => {
 
     const co = await prisma.company.create({ data: { name: 'Usine Nord', slug: `n-${Date.now()}` } });
     ids.co = co.id;
-    const roleId = async (slug: string) => (await prisma.accessRole.findUnique({ where: { slug } }))!.id;
     const mkUser = async (name: string, email: string, slug: string, legacy: any) =>
       (await prisma.user.create({
         data: {
           name, email, password: await bcrypt.hash(PWD, 12),
-          role: legacy, companyId: co.id, roleId: await roleId(slug),
+          role: legacy, companyId: co.id, roleId: await systemRoleId(prisma, co.id, slug),
         },
       })).id;
     ids.admin = await mkUser('Direction', 'admin@n.local', 'client_admin', 'CLIENT_ADMIN');
@@ -83,15 +83,15 @@ d('Le parcours du terrain, de bout en bout (e2e)', () => {
     ids.couverte = await mk('MA-NORD-01');
     ids.orpheline = await mk('MA-NORD-99');
 
-    // L'echelle : Karim tout de suite, Sofiane et la direction au bout de
-    // 15 minutes. Les DELAIS SONT ABSOLUS depuis l'ouverture du ticket — c'est
-    // la regle metier fixee, et rien de ce timing n'est ecrit dans le moteur.
+    // L'echelle : Karim tout de suite, Sofiane et la direction s'il n'a pas
+    // repondu au bout de 15 minutes. Le delai d'un niveau est l'attente APRES
+    // son alerte.
     await prisma.escalationRule.create({
       data: {
         name: 'Politique MA-NORD-01', companyId: co.id, isActive: true, machineId: ids.couverte,
         levels: {
           create: [
-            { name: 'N1', level: 1, delayMinutes: 0, channels: ['push'], users: { create: [{ userId: ids.karim }] } },
+            { name: 'N1', level: 1, delayMinutes: 15, channels: ['push'], users: { create: [{ userId: ids.karim }] } },
             {
               name: 'N2', level: 2, delayMinutes: 15, channels: ['push'],
               users: { create: [{ userId: ids.sofiane }, { userId: ids.admin }] },
@@ -109,14 +109,20 @@ d('Le parcours du terrain, de bout en bout (e2e)', () => {
   }, 180_000);
 
   afterAll(async () => { await app?.close(); await prisma?.$disconnect(); });
-  beforeEach(() => { app.get(LoginAttemptRegistry).reset(); pushSpy.mockClear(); });
+  beforeEach(async () => { await app.get(LoginAttemptRegistry).reset(); pushSpy.mockClear(); });
 
-  /** Reculer l'ouverture : le cron lit `createdAt`, pas une horloge injectable. */
-  const vieillir = (id: string, minutes: number) =>
-    prisma.repairOrder.update({
+  /**
+   * Reculer l'ouverture de `minutes`. L'echeance du niveau 1 (15 min apres
+   * son alerte, partie a l'ouverture) recule d'autant : le cron lit
+   * `escalationNextAt`, pas une horloge injectable.
+   */
+  const vieillir = (id: string, minutes: number) => {
+    const opened = Date.now() - minutes * 60_000;
+    return prisma.repairOrder.update({
       where: { id },
-      data: { createdAt: new Date(Date.now() - minutes * 60_000) },
+      data: { createdAt: new Date(opened), escalationNextAt: new Date(opened + 15 * 60_000) },
     });
+  };
 
   // =========================================================================
   describe('1 · une machine sans politique ne peut plus ouvrir d\'ordre', () => {
@@ -169,13 +175,12 @@ d('Le parcours du terrain, de bout en bout (e2e)', () => {
       expect(res.body.status).toBe('OPEN');
     });
 
-    it('N1 part vers Karim, et lui seul', async () => {
-      await escalation.triggerEscalation(ordre, 1);
-      expect(pushSpy).toHaveBeenCalledTimes(1);
-      expect(pushSpy.mock.calls[0][0]).toEqual([ids.karim]);
-
+    it('N1 est parti vers Karim, et lui seul, des la creation', async () => {
+      // La creation manuelle demarre l'echelle comme le chemin MQTT : elle
+      // attendait jusqu'ici le passage du cron.
       const traces = await prisma.escalationNotification.findMany({ where: { ticketId: ordre } });
-      expect(traces).toHaveLength(1);
+      expect(traces.map((t) => t.userId)).toEqual([ids.karim]);
+      expect(traces[0].kind).toBe('ALERT');
       expect(traces[0].responded).toBe(false);
     });
 
@@ -191,6 +196,10 @@ d('Le parcours du terrain, de bout en bout (e2e)', () => {
 
       const n2 = await prisma.escalationNotification.findMany({ where: { ticketId: ordre, level: { level: 2 } } });
       expect(n2.map(n => n.userId).sort()).toEqual([ids.admin, ids.sofiane].sort());
+
+      // …et Karim est relance : « toujours sans reponse ».
+      const rappel = await prisma.escalationNotification.findMany({ where: { ticketId: ordre, kind: 'REMINDER' } });
+      expect(rappel.map(n => n.userId)).toEqual([ids.karim]);
     });
 
     // ---------------------------------------------------------------------
@@ -622,7 +631,7 @@ d('Le parcours du terrain, de bout en bout (e2e)', () => {
   describe('5 · ce que la frontiere de societe interdit', () => {
     it('un technicien d\'une AUTRE usine ne peut pas prendre l\'ordre', async () => {
       const autre = await prisma.company.create({ data: { name: 'Usine Sud', slug: `s-${Date.now()}` } });
-      const role = (await prisma.accessRole.findUnique({ where: { slug: 'technician' } }))!.id;
+      const role = await systemRoleId(prisma, autre.id, 'technician');
       await prisma.user.create({
         data: {
           name: 'Etranger', email: 'etranger@s.local', password: await bcrypt.hash(PWD, 12),

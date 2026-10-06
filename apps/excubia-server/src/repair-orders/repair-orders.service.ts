@@ -13,6 +13,7 @@ import { KnowledgeBaseRecorder } from './knowledge-base-recorder';
 import { RepairOrderFeedbackStatsService } from './repair-order-feedback-stats.service';
 import { EscalationDeliveryService } from '../escalation/escalation-delivery.service';
 import { EscalationService } from '../escalation/escalation.service';
+import { EscalationLadderService } from '../escalation/escalation-ladder.service';
 import { EventsGateway } from '../mqtt-gateway/events.gateway';
 import { thresholdsFor } from '../mqtt-gateway/sensor-thresholds';
 import {
@@ -28,6 +29,29 @@ import {
   UNKNOWN,
   NOT_APPLICABLE,
 } from '../common/vocabularies';
+
+/**
+ * Options FACULTATIVES des listes plates d'ordres.
+ *
+ * Absentes, la reponse est celle d'avant, octet pour octet : un tableau
+ * COMPLET. Tous les clients (dashboard React, Angular, mobile) comptent sur ce
+ * tableau entier — un badge d'ordres ouverts, une liste — et une pagination
+ * par defaut les tronquerait en silence. Elles permettent en revanche a un
+ * client de ne demander que ce qu'il lit.
+ */
+export interface ListOptions {
+  /** Ne garder que les ordres de ce code defaut. */
+  errorCode?: string;
+  /** Au plus N ordres (les plus recents). Borne par le controleur. */
+  limit?: number;
+  offset?: number;
+}
+
+const listFilter = (o: ListOptions) => (o.errorCode ? { errorCode: o.errorCode } : {});
+const listPage = (o: ListOptions) => ({
+  ...(o.limit !== undefined ? { take: o.limit } : {}),
+  ...(o.offset ? { skip: o.offset } : {}),
+});
 
 
 @Injectable()
@@ -46,6 +70,7 @@ export class RepairOrdersService {
     private feedbackStats: RepairOrderFeedbackStatsService,
     private escalationDelivery: EscalationDeliveryService,
     private escalation: EscalationService,
+    private ladder: EscalationLadderService,
     // Meme motif que `ValidationRequestsService` : le gateway vit dans
     // MqttGatewayModule, d'ou le forwardRef.
     @Inject(forwardRef(() => EventsGateway))
@@ -69,11 +94,34 @@ export class RepairOrdersService {
     return 'companyId' in filter ? { machine: { companyId: filter.companyId } } : {};
   }
 
-  async findAll(user?: AuthUser, companyId?: string) {
+  /**
+   * Diffuse le nouvel etat d'un ordre a sa societe (`repair-order:update`).
+   *
+   * Sans lui, seule la CREATION etait poussee : la pastille « non pris en
+   * charge » du dashboard montait en direct mais ne redescendait qu'au
+   * sondage suivant. Best effort — un socket qui echoue ne doit jamais faire
+   * echouer la transition elle-meme.
+   */
+  private async notifyUpdate(id: string) {
+    try {
+      const order = await this.prisma.repairOrder.findFirst({
+        where: { id },
+        select: { id: true, status: true, machineId: true, machine: { select: { companyId: true } } },
+      });
+      if (!order?.machine) return;
+      const { machine, ...payload } = order;
+      this.gateway.emitRepairOrderUpdate(machine.companyId, payload);
+    } catch (err) {
+      this.logger.warn(`Diffusion de l'ordre ${id} impossible : ${(err as Error).message}`);
+    }
+  }
+
+  async findAll(user?: AuthUser, companyId?: string, options: ListOptions = {}) {
     return this.prisma.repairOrder.findMany({
-      where: this.companyScope(user, companyId),
+      where: { ...this.companyScope(user, companyId), ...listFilter(options) },
       include: { machine: true, assignedTo: true, escalations: true },
       orderBy: { createdAt: 'desc' },
+      ...listPage(options),
     });
   }
 
@@ -160,10 +208,19 @@ export class RepairOrdersService {
       );
     }
 
-    return this.prisma.repairOrder.create({
+    const order = await this.prisma.repairOrder.create({
       data,
       include: { machine: true },
     });
+    // Meme depart que sur le chemin MQTT : le niveau 1 est alerte tout de
+    // suite. Un ordre cree a la main attendait jusqu'ici le passage du cron.
+    try {
+      await this.ladder.start(order.id, policy);
+    } catch (err) {
+      this.logger.warn(`Escalade non demarree (${order.id}): ${(err as Error).message}`);
+    }
+    await this.notifyUpdate(order.id);
+    return order;
   }
 
   /**
@@ -190,14 +247,17 @@ export class RepairOrdersService {
     } catch (err) {
       this.logger.warn(`Accuse d'escalade non enregistre (${id}): ${(err as Error).message}`);
     }
+    await this.notifyUpdate(id);
     return order;
   }
 
   async start(id: string) {
-    return this.prisma.repairOrder.update({
+    const order = await this.prisma.repairOrder.update({
       where: { id },
       data: { status: 'IN_PROGRESS' },
     });
+    await this.notifyUpdate(id);
+    return order;
   }
 
   /**
@@ -224,7 +284,10 @@ export class RepairOrdersService {
    */
   async accept(id: string, user: AuthUser) {
     const claimed = await this.prisma.repairOrder.updateMany({
-      where: { id, acceptedByUserId: null },
+      // Seulement un ordre qui ATTEND quelqu'un : sans ce filtre, accepter un
+      // ordre RESOLU ou CLOS (jamais accepte, ferme par un admin) le
+      // repassait IN_PROGRESS.
+      where: { id, acceptedByUserId: null, status: { in: ['OPEN', 'REOPENED', 'ASSIGNED'] } },
       data: {
         acceptedByUserId: user.id,
         acceptedAt: new Date(),
@@ -245,6 +308,9 @@ export class RepairOrdersService {
         },
       });
       if (!existing) throw new NotFoundException("Cet ordre n'existe pas.");
+      if (!existing.acceptedBy) {
+        throw new ConflictException("Cette intervention n'attend plus de prise en charge.");
+      }
 
       // Deja pris par soi-meme : le reseau du terrain fait perdre des reponses,
       // et un technicien qui reappuie ne commet aucune faute. Idempotent.
@@ -264,7 +330,15 @@ export class RepairOrdersService {
     }
 
     this.logger.log(`[PRISE EN CHARGE] ${id.substring(0, 8)} → ${user.id.substring(0, 8)}`);
+    await this.notifyUpdate(id);
     return this.findOne(id);
+  }
+
+  /** « Je ne peux pas intervenir » — voir `EscalationLadderService.decline`. */
+  async decline(id: string, user: AuthUser) {
+    const result = await this.ladder.decline(id, user);
+    await this.notifyUpdate(id);
+    return result;
   }
 
   /**
@@ -364,6 +438,7 @@ export class RepairOrdersService {
     // Enrichir la base de connaissances automatiquement
     await this.knowledgeBaseRecorder.recordResolution(repairOrder);
 
+    await this.notifyUpdate(id);
     return repairOrder;
   }
 
@@ -514,21 +589,25 @@ export class RepairOrdersService {
   }
 
   async close(id: string) {
-    return this.prisma.repairOrder.update({
+    const order = await this.prisma.repairOrder.update({
       where: { id },
       data: { status: 'CLOSED', closedAt: new Date() },
     });
+    await this.notifyUpdate(id);
+    return order;
   }
 
   async findByStatus(
     status: 'OPEN' | 'ASSIGNED' | 'IN_PROGRESS' | 'RESOLVED' | 'CLOSED',
     user?: AuthUser,
     companyId?: string,
+    options: ListOptions = {},
   ) {
     return this.prisma.repairOrder.findMany({
-      where: { status, ...this.companyScope(user, companyId) },
+      where: { status, ...this.companyScope(user, companyId), ...listFilter(options) },
       include: { machine: true, assignedTo: true },
       orderBy: { createdAt: 'desc' },
+      ...listPage(options),
     });
   }
 
@@ -546,11 +625,17 @@ export class RepairOrdersService {
    * (dont `GET /repair-orders?machineId=`) gardent exactement leur
    * comportement tant qu'ils ne les passent pas.
    */
-  async findByMachine(machineId: string, user?: AuthUser, companyId?: string) {
+  async findByMachine(
+    machineId: string,
+    user?: AuthUser,
+    companyId?: string,
+    options: ListOptions = {},
+  ) {
     return this.prisma.repairOrder.findMany({
-      where: { machineId, ...this.companyScope(user, companyId) },
+      where: { machineId, ...this.companyScope(user, companyId), ...listFilter(options) },
       include: { assignedTo: true, escalations: true },
       orderBy: { createdAt: 'desc' },
+      ...listPage(options),
     });
   }
 

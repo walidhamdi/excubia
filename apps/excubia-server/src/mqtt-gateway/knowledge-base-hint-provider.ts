@@ -1,33 +1,40 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import {
+  cardCandidatesWhere,
+  pickCard,
+  type KnowledgeMachine,
+} from '../knowledge/knowledge-card-key';
 
 /**
- * Looks up the KnowledgeBase entry for an errorCode and, when one exists,
- * returns the formatted "Solution connue: …" suffix that gets appended to the
- * ticket description AND increments the occurrence counter on the KB row.
+ * Looks up the KnowledgeBase card for an errorCode ON THIS MACHINE and, when
+ * one exists, returns the formatted "Solution connue: …" suffix that gets
+ * appended to the ticket description.
  *
- * Extracted from MqttGatewayService verbatim (mqtt-gateway.service.ts:362-376).
- * Behavior preserved 100% — the read + counter increment happen on every call,
- * and the empty-string return when no KB row exists is unchanged.
+ * LECTURE PURE (EXCUBIA-46). Elle incrementait `occurrences` : chaque panne
+ * etait donc comptee deux fois (ici a l'ouverture, puis a la resolution par
+ * `KnowledgeBaseRecorder`). Le compteur n'avance plus qu'a la resolution.
+ *
+ * Correspondance : voir `knowledge-card-key.ts` — meme societe, meme code,
+ * meme type + marque, ou a defaut une fiche generique de la societe. Jamais la
+ * fiche d'une autre societe : ce service tourne sur un Prisma non scope.
  */
 @Injectable()
 export class KnowledgeBaseHintProvider {
   constructor(private prisma: PrismaService) {}
 
-  async fetchHint(errorCode: string | undefined): Promise<string> {
-    if (!errorCode) return '';
+  async fetchHint(
+    errorCode: string | undefined,
+    machine: KnowledgeMachine | null | undefined,
+  ): Promise<string> {
+    if (!errorCode || !machine?.companyId) return '';
 
-    const knowledge = await this.prisma.knowledgeBase.findFirst({
-      where: { errorCode },
+    const candidates = await this.prisma.knowledgeBase.findMany({
+      where: cardCandidatesWhere(errorCode, machine.companyId, machine),
+      orderBy: { createdAt: 'asc' },
     });
-
+    const knowledge = pickCard(candidates, machine);
     if (!knowledge) return '';
-
-    // Incrémenter le compteur d'occurrences
-    await this.prisma.knowledgeBase.update({
-      where: { id: knowledge.id },
-      data: { occurrences: { increment: 1 } },
-    });
 
     return ` | Solution connue: ${knowledge.solutions[0] || 'voir fiche'}`;
   }

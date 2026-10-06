@@ -1,6 +1,16 @@
-import { Controller, Get, Param, Post, Query } from '@nestjs/common';
+import {
+  Controller,
+  ForbiddenException,
+  Get,
+  Param,
+  Post,
+  Query,
+} from '@nestjs/common';
 import * as Joi from 'joi';
-import { ValidationRequestsService, type AnswerInput } from './validation-requests.service';
+import {
+  ValidationRequestsService,
+  type AnswerInput,
+} from './validation-requests.service';
 import { RequirePermission } from '../rbac/permissions.guard';
 import { ValidatedBody } from '../common/validation.pipe';
 import { CurrentUser } from '../auth/current-user.decorator';
@@ -16,7 +26,9 @@ import type { AuthUser } from '../auth/auth-user';
  * modification. Trois couches, chacune bouchant un trou des deux autres.
  */
 const answerSchema = Joi.object({
-  label: Joi.string().valid('REAL_FAULT', 'FALSE_ALARM', 'PLANNED_MAINTENANCE').optional(),
+  label: Joi.string()
+    .valid('REAL_FAULT', 'FALSE_ALARM', 'PLANNED_MAINTENANCE')
+    .optional(),
   faultType: Joi.string()
     .valid('BearingWear', 'OverCurrent', 'SensorFailure', 'PacketLoss')
     .optional(),
@@ -55,6 +67,12 @@ export class ValidationRequestsController {
     // les siennes.
     if (assignedToMe !== undefined) {
       return this.requests.myQueue(user, { pending: pending !== 'false' });
+    }
+    // Le commentaire ci-dessus l'annoncait, le code ne le faisait pas : la vue
+    // societe n'exigeait que `validation:read`, que TOUT role possede — un
+    // technicien listait les questions posees a tous (EXCUBIA-38).
+    if (!user.permissions?.includes('validation:read-all')) {
+      throw new ForbiddenException('Permission requise : validation:read-all');
     }
     return this.requests.findAllForCompany(user, companyId);
   }

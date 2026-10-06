@@ -6,13 +6,52 @@ import { ValidatedBody } from '../common/validation.pipe';
 import { addLevelSchema, createRuleSchema, plannedStopSchema, reinforcementSchema, respondReinforcementSchema, updateLevelSchema, updateRuleSchema, verifyResolutionSchema } from '../common/schemas';
 import { RequirePermission } from '../rbac/permissions.guard';
 import { EscalationCoverageService } from './escalation-coverage.service';
+import { EscalationLadderService } from './escalation-ladder.service';
+import { NoPermissionRequired } from '../rbac/permissions.guard';
 
 @Controller('escalation')
 export class EscalationController {
   constructor(
     private readonly escalationService: EscalationService,
     private readonly coverageService: EscalationCoverageService,
+    private readonly ladder: EscalationLadderService,
   ) {}
+
+  // --- Echelle d'un ordre (mobile controleur, panneau du dashboard) ---
+  //
+  // Sans permission de catalogue, deliberement : ces routes servent a ceux
+  // que l'echelle ALERTE, quel que soit leur role. Le service verifie la
+  // societe, et qu'on figure bien sur l'echelle de la machine.
+  @NoPermissionRequired("destinataires de l'echelle : verifie par le service")
+  @Get('tickets/mine')
+  mine(@CurrentUser() user: AuthUser) {
+    return this.ladder.mine(user);
+  }
+
+  /** Mes alertes sans reponse : le mobile les refait sonner a la reconnexion. */
+  @NoPermissionRequired("ne lit que les alertes envoyees a l'appelant")
+  @Get('tickets/pending')
+  pending(@CurrentUser() user: AuthUser) {
+    return this.ladder.pendingAlerts(user);
+  }
+
+  @NoPermissionRequired("destinataires de l'echelle : verifie par le service")
+  @Get('tickets/:id/status')
+  status(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.ladder.status(id, user);
+  }
+
+  @NoPermissionRequired("destinataires de l'echelle : verifie par le service")
+  @Post('tickets/:id/ack')
+  acknowledge(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.ladder.acknowledge(id, user);
+  }
+
+  @NoPermissionRequired("destinataires de l'echelle : verifie par le service")
+  @Post('tickets/:id/relaunch')
+  relaunch(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.ladder.relaunch(id, user);
+  }
 
   // --- Règles ---
   @RequirePermission('escalation:manage')
@@ -57,13 +96,6 @@ export class EscalationController {
     return this.escalationService.triggerEscalation(ticketId, parseInt(level));
   }
 
-  // --- Downtime ---
-  @RequirePermission('escalation:read')
-  @Get('downtime/:ticketId')
-  checkDowntime(@Param('ticketId') ticketId: string) {
-    return this.escalationService.checkDowntime(ticketId);
-  }
-
   // --- Renfort ---
   @RequirePermission('reinforcement:request')
   @Post('reinforcement')
@@ -86,8 +118,11 @@ export class EscalationController {
   // --- Vérification post-résolution ---
   @RequirePermission('ticket:verify')
   @Post('verify/:ticketId')
-  verify(@Param('ticketId') ticketId: string, @ValidatedBody(verifyResolutionSchema) data: any) {
-    return this.escalationService.verifyResolution(ticketId, data);
+  async verify(@Param('ticketId') ticketId: string, @ValidatedBody(verifyResolutionSchema) data: any) {
+    const result = await this.escalationService.verifyResolution(ticketId, data);
+    // Rouvert : la panne est toujours la, l'echelle repart du niveau 1.
+    if (!result.passed) await this.ladder.start(ticketId);
+    return result;
   }
 
   // --- Arrêts planifiés ---

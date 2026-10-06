@@ -13,6 +13,9 @@ import { LivenessRegistry } from '../common/liveness-registry';
 import { MachineHeartbeatService } from './machine-heartbeat.service';
 import { MachineLearningService } from './machine-learning.service';
 import { MachineSleepWakeService } from './machine-sleep-wake.service';
+import { IngestTargetCache } from '../cache/ingest-target-cache.service';
+import { MachineUpdateBroadcaster } from '../mqtt-gateway/machine-update-broadcaster';
+import { InvalidationBus } from '../redis/invalidation-bus';
 
 /**
  * Façade exposing the machine CRUD + register surface, plus thin delegating
@@ -36,6 +39,14 @@ export class MachinesService {
     private learning: MachineLearningService,
     private sleepWake: MachineSleepWakeService,
     private liveness: LivenessRegistry,
+    // Creer, renommer ou supprimer une machine change ce que l'ingestion MQTT
+    // resout pour un identifiant de topic (repli par nom compris).
+    private targets: IngestTargetCache,
+    // Les AUTRES ecrans voyaient ces changements parce que l'ingestion
+    // re-diffusait la machine a chaque trame. Elle ne le fait plus qu'au
+    // changement de statut : chaque ecriture diffuse desormais la sienne.
+    private broadcaster: MachineUpdateBroadcaster,
+    private bus: InvalidationBus,
   ) {}
 
   /**
@@ -105,7 +116,7 @@ export class MachinesService {
       ? await assertZoneInCompany(this.rawPrisma, data.zoneId, companyId)
       : null;
 
-    return this.prisma.machine.create({
+    const created = await this.prisma.machine.create({
       data: {
         name,
         type: data.type ?? '',
@@ -117,6 +128,8 @@ export class MachinesService {
       },
       include: { assignedZone: { select: { id: true, name: true } } },
     });
+    await this.targets.invalidateAll();
+    return created;
   }
 
   /**
@@ -140,11 +153,19 @@ export class MachinesService {
     // update: the first has a dedicated endpoint that keeps Machine.zone in
     // sync, and the other two are identity.
     const { companyId: _c, zoneId: _z, matricule: _m, ...safe } = data ?? {};
-    return this.prisma.machine.update({ where: { id }, data: safe });
+    const updated = await this.prisma.machine.update({ where: { id }, data: safe });
+    await this.targets.invalidateAll();
+    await this.broadcaster.broadcast(id);
+    return updated;
   }
 
   async delete(id: string) {
-    return this.prisma.machine.delete({ where: { id } });
+    const deleted = await this.prisma.machine.delete({ where: { id } });
+    await this.targets.invalidateAll();
+    // Diffuse, pas appele : l'enregistreur d'etats et le registre d'episodes
+    // vivent dans le processus qui INGERE, qui n'est pas forcement celui-ci.
+    await this.bus.publish('machine-deleted', { machineId: id });
+    return deleted;
   }
 
   // ============================================
@@ -165,19 +186,23 @@ export class MachinesService {
     if (zoneId === null) {
       // Empty label rather than the stale one: an unassigned machine must not
       // keep matching its old zone's escalation rules.
-      return this.prisma.machine.update({
+      const detached = await this.prisma.machine.update({
         where: { id: machineId },
         data: { zoneId: null, zone: '' },
         include: { assignedZone: { select: { id: true, name: true } } },
       });
+      await this.broadcaster.broadcast(machineId);
+      return detached;
     }
 
     const zone = await assertZoneInCompany(this.rawPrisma, zoneId, companyId);
-    return this.prisma.machine.update({
+    const assigned = await this.prisma.machine.update({
       where: { id: machineId },
       data: { zoneId: zone.id, zone: zone.name },
       include: { assignedZone: { select: { id: true, name: true } } },
     });
+    await this.broadcaster.broadcast(machineId);
+    return assigned;
   }
 
   async listTechnicians(machineId: string, user: AuthUser) {
@@ -204,6 +229,7 @@ export class MachinesService {
       update: {},
       create: { machineId, userId },
     });
+    await this.broadcaster.broadcast(machineId);
     return this.listTechnicians(machineId, user);
   }
 
@@ -211,6 +237,7 @@ export class MachinesService {
     const companyId = await this.companyForMachine(machineId, user);
     await assertMachineInCompany(this.rawPrisma, machineId, companyId);
     await this.prisma.machineTechnician.deleteMany({ where: { machineId, userId } });
+    await this.broadcaster.broadcast(machineId);
     return this.listTechnicians(machineId, user);
   }
 

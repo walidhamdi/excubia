@@ -6,6 +6,13 @@ import { ValidatedBody } from '../common/validation.pipe';
 import { createEventSchema } from '../common/schemas';
 import { RequirePermission } from '../rbac/permissions.guard';
 
+/**
+ * Plafond de `limit` sur la liste brute. Sans lui, `?limit=10000000` fait
+ * charger la table Event entiere (JSON compris) en une requete : un seul appel
+ * authentifie suffisait a saturer la base et la memoire du serveur.
+ */
+const MAX_EVENTS_LIMIT = 500;
+
 @Controller('events')
 export class EventsController {
   constructor(private readonly eventsService: EventsService) {}
@@ -41,7 +48,7 @@ export class EventsController {
       state,
       from,
       to,
-      limit: limit ? parseInt(limit) : undefined,
+      limit: limit ? Math.min(parseInt(limit, 10) || MAX_EVENTS_LIMIT, MAX_EVENTS_LIMIT) : undefined,
     }, user, companyId);
   }
 
@@ -72,7 +79,13 @@ export class EventsController {
     @Param('machineId') machineId: string,
     @Param('sensorType') sensorType: string,
     @Query('hours') hours?: string,
+    @Query('includeEvents') includeEvents?: string,
   ) {
-    return this.eventsService.getStats(machineId, sensorType, hours ? parseInt(hours) : 24);
+    return this.eventsService.getStats(
+      machineId,
+      sensorType,
+      hours ? parseInt(hours) : 24,
+      includeEvents === 'true',
+    );
   }
 }

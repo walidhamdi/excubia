@@ -105,4 +105,27 @@ export const envValidationSchema = Joi.object({
   // 2 s. Plus long serialiserait l'ingestion MQTT derriere le sidecar ; plus
   // court abandonnerait des fenetres que le service allait rendre.
   ML_SIDECAR_TIMEOUT_MS: Joi.number().integer().min(100).max(30000).default(2000),
+
+  // ---- Redis (optionnel) ------------------------------------------------
+  // Absent : cache, plafond de debit et verrouillage restent en memoire. A
+  // poser des qu'il y a plus d'un replica, sinon chaque instance compte seule.
+  REDIS_URL: Joi.string().uri({ scheme: ['redis', 'rediss'] }).optional(),
+  REDIS_KEY_PREFIX: Joi.string().default('excubia:'),
+  // Duree de vie du principal en cache. Les ecritures via l'API l'invalident
+  // immediatement ; ce plafond ne couvre que les ecritures faites hors API.
+  AUTH_CACHE_TTL_SECONDS: Joi.number().integer().min(0).max(300).default(60),
+
+  // ---- Role du processus ---------------------------------------------------
+  // `false` sur tous les replicas SAUF UN : l'ingestion MQTT tient en memoire
+  // un etat qui ne se partage pas (episodes, series d'etat, fenetres ML).
+  INGESTION_ENABLED: Joi.boolean().default(true),
+
+  // ---- Files de travaux BullMQ (optionnel) ------------------------------
+  // Absent : chaque travail s'execute en ligne, comme avant les files. Une
+  // instance Redis DISTINCTE du cache (`noeviction`, persistance AOF).
+  QUEUE_REDIS_URL: Joi.string().uri({ scheme: ['redis', 'rediss'] }).optional(),
+  // Sans `:` — BullMQ le refuse dans les noms.
+  QUEUE_PREFIX: Joi.string().pattern(/^[^:]+$/).default('excubia'),
+  // Appels simultanes au sidecar ML ; au-dela, FAIL CLOSED (voir configuration).
+  ML_SIDECAR_MAX_CONCURRENT: Joi.number().integer().min(1).max(256).default(8),
 });

@@ -3,13 +3,15 @@ import { ConfigService } from '@nestjs/config';
 import * as mqtt from 'mqtt';
 import { PrismaService } from '../prisma/prisma.service';
 import { EscalationService } from '../escalation/escalation.service';
+import { EscalationLadderService } from '../escalation/escalation-ladder.service';
 import { EventsGateway } from './events.gateway';
 import { JetsonRegistryService } from '../jetsons/jetson-registry.service';
 import { SensorSnapshotBuilder } from './sensor-snapshot-builder';
 import { KnowledgeBaseHintProvider } from './knowledge-base-hint-provider';
 import { FaultEpisodeRegistry } from './fault-episode-registry';
 import { LivenessRegistry } from '../common/liveness-registry';
-import { classifyCurrent, classifyVibration } from './sensor-thresholds';
+import { classifyCurrent, classifyVibration, isStuckCurrent } from './sensor-thresholds';
+import { CurrentWindowBuffer } from '../ml/current-window-buffer';
 import { JetsonHeartbeatService } from './jetson-heartbeat.service';
 import { MACHINE_REALTIME_VIEW, withJetsonPresence } from '../machines/machine-view';
 import type { AppConfig } from '../config/configuration';
@@ -20,15 +22,40 @@ import type { MlWindowVerdict } from '../ml/ml-scoring.service';
 import { decideMlAlert } from './ml-alert-policy';
 import { machineStatusFor } from './machine-status-map';
 import { MachineStateRecorderService } from '../machine-state/machine-state-recorder.service';
+import { IngestTargetCache, type IngestTarget } from '../cache/ingest-target-cache.service';
+import { MachineUpdateBroadcaster } from './machine-update-broadcaster';
+import { QueueService } from '../queue/queue.service';
+import { InvalidationBus } from '../redis/invalidation-bus';
+import { Prisma } from '@prisma/client';
+
+/** File BullMQ des effets d'une panne qui s'ouvre. */
+export const FAULT_OPENED_QUEUE = 'fault-opened';
+
+interface FaultOpenedJob {
+  machineId: string;
+  eventId: string;
+  metric: string;
+  band: string;
+  priority: string;
+  description: string;
+  errorCode: string | null;
+}
 
 @Injectable()
 export class MqttGatewayService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(MqttGatewayService.name);
+  /**
+   * Fenetres de 60 s pour la regle « capteur bloque ». Un tampon A PART de
+   * celui de `MlScoringService` : la regle physique doit tourner meme quand
+   * `ML_SCORING_ENABLED` est faux.
+   */
+  private readonly stuckWindows = new CurrentWindowBuffer();
   private client: mqtt.MqttClient;
 
   constructor(
     private prisma: PrismaService,
     private escalation: EscalationService,
+    private ladder: EscalationLadderService,
     private wsGateway: EventsGateway,
     private jetsons: JetsonRegistryService,
     private readonly configService: ConfigService<AppConfig, true>,
@@ -41,9 +68,34 @@ export class MqttGatewayService implements OnModuleInit, OnModuleDestroy {
     private validation: ValidationRequestsService,
     private mlScoring: MlScoringService,
     private stateRecorder: MachineStateRecorderService,
+    private targets: IngestTargetCache,
+    private machineUpdates: MachineUpdateBroadcaster,
+    private queue: QueueService,
+    private bus: InvalidationBus,
   ) {}
 
   async onModuleInit() {
+    // Machine supprimee : ses episodes ne doivent pas rester en memoire. Dans
+    // `onModuleInit` et non le constructeur — dependance `forwardRef`, voir
+    // MachineStateRecorderService.onModuleInit.
+    this.bus.on('machine-deleted', ({ machineId }) => this.episodes.forget(machineId as string));
+
+    // AVANT la connexion au broker : la premiere trame peut ouvrir une panne.
+    this.queue.register<FaultOpenedJob>(
+      FAULT_OPENED_QUEUE,
+      (job) => this.processFaultOpened(job),
+      { concurrency: 4 },
+    );
+
+    // Un seul processus ingere (INGESTION_ENABLED) : deux abonnes a
+    // `excubia/#` traiteraient chaque trame deux fois — deux evenements, et
+    // deux ordres pour chaque panne. Les autres replicas servent l'API et
+    // executent les travaux en file, dont `fault-opened`, enregistre ci-dessus.
+    if (!this.configService.get('ingestion', { infer: true }).enabled) {
+      this.logger.log('INGESTION_ENABLED=false — pas d\'abonnement MQTT sur ce processus');
+      return;
+    }
+
     const brokerUrl = this.configService.get('mqtt.brokerUrl', { infer: true });
     this.client = mqtt.connect(brokerUrl);
 
@@ -152,16 +204,13 @@ export class MqttGatewayService implements OnModuleInit, OnModuleDestroy {
    * `excubia/machines/{machine_name}/vision` (app.py). Le retirer couperait
    * ce flux. Il disparaitra avec la bascule MQTT stricte, hors de ce lot.
    */
-  private async resolveTarget(identifier: string): Promise<{
-    machine: {
-      id: string;
-      companyId: string;
-      name: string;
-      learningMode: string;
-      sleepMode: boolean;
-    } | null;
-    jetsonId: string | null;
-  }> {
+  private resolveTarget(identifier: string): Promise<IngestTarget> {
+    // En cache : cette resolution tourne a CHAQUE trame. Voir IngestTargetCache
+    // pour la regle d'invalidation.
+    return this.targets.resolve(identifier, () => this.loadTarget(identifier));
+  }
+
+  private async loadTarget(identifier: string): Promise<IngestTarget> {
     const jetson = await this.jetsons.findByMatricule(identifier);
     if (jetson) {
       // Boitier connu mais NON LIE : il est vivant et le dira via son
@@ -206,9 +255,32 @@ export class MqttGatewayService implements OnModuleInit, OnModuleDestroy {
     // Mise à jour statut machine
     await this.updateMachineStatus(machine.id, state);
 
-    await this.onEpisodeTransition(machine, 'CURRENT', currentTransition, state, event);
-    if (currentTransition === 'opened') {
-      await this.createAutoTicket(machine, event, 'CRITICAL', `Surconsommation detectee: ${data.rms}A`);
+    await this.onEpisode(machine, 'CURRENT', currentTransition, state, event, {
+      priority: 'CRITICAL',
+      description: `Surconsommation detectee: ${data.rms}A`,
+    });
+
+    // ---- CAPTEUR BLOQUE (EXCUBIA-25) ----------------------------------------
+    // Regle physique sur fenetres de 60 s, cle d'episode propre : partager
+    // `CURRENT` ferait que la trame suivante (3,5 A, RUNNING) clorait
+    // l'episode. Evenement DEDIE a l'ouverture, comme `openMlEpisode` :
+    // `RepairOrder.eventId` est unique et la trame peut deja porter un ordre.
+    for (const window of this.stuckWindows.push(machine.id, {
+      ts: Number(data.timestamp),
+      value: Number(data.rms ?? data.value),
+    })) {
+      const transition = this.episodes.observe(machine.id, 'CURRENT_STUCK', isStuckCurrent(window));
+      const stuckEvent =
+        transition === 'opened'
+          ? await this.createEvent(machine.id, 'CURRENT_STUCK', { ...window }, 'STUCK')
+          : event;
+      await this.onEpisode(machine, 'CURRENT_STUCK', transition, 'STUCK', stuckEvent, {
+        priority: 'HIGH',
+        description:
+          `Capteur de courant bloque : ${window.mean.toFixed(2)} A, ecart-type ` +
+          `${window.std.toFixed(3)} sur 60 s. La mesure ne varie plus — verifier le capteur.`,
+        errorCode: 'SENSOR_STUCK_CURRENT',
+      });
     }
 
     // ---- SCORING ML, HORS DU CHEMIN CRITIQUE -------------------------------
@@ -244,10 +316,10 @@ export class MqttGatewayService implements OnModuleInit, OnModuleDestroy {
     const event = await this.createEvent(machine.id, 'VIBRATION', data, state);
 
     const vibrationTransition = this.episodes.observe(machine.id, 'VIBRATION', state === 'ANOMALY');
-    await this.onEpisodeTransition(machine, 'VIBRATION', vibrationTransition, state, event);
-    if (vibrationTransition === 'opened') {
-      await this.createAutoTicket(machine, event, 'HIGH', `Vibration anormale detectee: score ${anomalyScore}`);
-    }
+    await this.onEpisode(machine, 'VIBRATION', vibrationTransition, state, event, {
+      priority: 'HIGH',
+      description: `Vibration anormale detectee: score ${anomalyScore}`,
+    });
   }
 
   private async handleTowerEvent(machine: any, data: any) {
@@ -269,11 +341,16 @@ export class MqttGatewayService implements OnModuleInit, OnModuleDestroy {
     const transition = this.episodes.observe(machine.id, 'TOWER', state === 'RED');
 
     await this.updateMachineStatus(machine.id, state);
-    await this.onEpisodeTransition(machine, 'TOWER', transition, state, event);
+    await this.onEpisode(machine, 'TOWER', transition, state, event, {
+      priority: 'HIGH',
+      description: message,
+      errorCode,
+    });
 
-    if (transition === 'opened') {
-      await this.createAutoTicket(machine, event, 'HIGH', message, errorCode);
-    } else if (transition === 'ongoing' && errorCode) {
+    if (transition === 'ongoing' && errorCode) {
+      // Si l'ordre de cet episode est encore en file (quelques ms, ou un
+      // reessai), il n'est pas trouve ici : rien n'est perdu, le code arrive
+      // deja avec le travail d'ouverture, et la trame suivante enrichira.
       // Épisode déjà ouvert : la tour apporte son code erreur, on enrichit
       // l'ordre de CET épisode plutôt que d'en créer un second.
       const current = await this.prisma.repairOrder.findFirst({
@@ -302,16 +379,11 @@ export class MqttGatewayService implements OnModuleInit, OnModuleDestroy {
     const visionTransition = this.episodes.observe(machine.id, 'VISION', faulted);
 
     await this.updateMachineStatus(machine.id, faulted ? 'ERROR' : 'RUNNING');
-    await this.onEpisodeTransition(machine, 'VISION', visionTransition, state, event);
-    if (visionTransition === 'opened') {
-      await this.createAutoTicket(
-        machine,
-        event,
-        data.priority >= 70 ? 'CRITICAL' : 'HIGH',
-        `${data.error_text || 'Erreur detectee par vision'}`,
-        data.error_code,
-      );
-    }
+    await this.onEpisode(machine, 'VISION', visionTransition, state, event, {
+      priority: data.priority >= 70 ? 'CRITICAL' : 'HIGH',
+      description: `${data.error_text || 'Erreur detectee par vision'}`,
+      errorCode: data.error_code,
+    });
   }
 
   private async handleFusionEvent(machine: any, data: any) {
@@ -334,16 +406,11 @@ export class MqttGatewayService implements OnModuleInit, OnModuleDestroy {
     const fusionTransition = this.episodes.observe(machine.id, 'FUSION', fusionFaulted);
 
     await this.updateMachineStatus(machine.id, data.state === 'ERROR' ? 'ERROR' : data.state === 'RUNNING' ? 'RUNNING' : 'IDLE');
-    await this.onEpisodeTransition(machine, 'FUSION', fusionTransition, data.state, event);
-    if (fusionTransition === 'opened') {
-      await this.createAutoTicket(
-        machine,
-        event,
-        data.priority >= 70 ? 'CRITICAL' : data.priority >= 40 ? 'HIGH' : 'MEDIUM',
-        data.description || 'Anomalie detectee par fusion capteurs',
-        data.error_code,
-      );
-    }
+    await this.onEpisode(machine, 'FUSION', fusionTransition, data.state, event, {
+      priority: data.priority >= 70 ? 'CRITICAL' : data.priority >= 40 ? 'HIGH' : 'MEDIUM',
+      description: data.description || 'Anomalie detectee par fusion capteurs',
+      errorCode: data.error_code,
+    });
   }
 
   // ============================================
@@ -438,19 +505,146 @@ export class MqttGatewayService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
-    await this.prisma.machine.update({
-      where: { id: machineId },
-      data: { status: status as any, lastEventAt: seenAt },
+    // UNE requete : ecrit le statut ET rend celui qu'il remplace.
+    //
+    // Avant : un `update` puis une relecture de la machine avec quatre
+    // relations, puis un push `machine:update` — a CHAQUE trame, soit toutes
+    // les 2 s par capteur, pour un statut qui ne change presque jamais.
+    //
+    // L'ancien statut vient de la BASE, pas d'une memoire locale : d'autres
+    // ecrivent cette colonne (vivacite -> OFF, reset -> IDLE). Comparer a
+    // « ce que j'ai diffuse la derniere fois » manquerait leur ecriture, et
+    // l'ecran resterait sur OFF alors que la machine a repris.
+    //
+    // `FOR UPDATE` dans la sous-requete : deux trames de la meme machine
+    // traitees en parallele (l'ingestion ne les serialise pas) ne lisent pas
+    // toutes deux le meme ancien statut.
+    const [row] = await this.prisma.$queryRaw<Array<{ previous: string }>>`
+      UPDATE "Machine" AS m
+      SET "status" = ${status}::"MachineStatus", "lastEventAt" = ${seenAt}
+      FROM (SELECT "status" FROM "Machine" WHERE "id" = ${machineId} FOR UPDATE) AS old
+      WHERE m."id" = ${machineId}
+      RETURNING old."status"::text AS previous
+    `;
+    // Statut inchange : rien a diffuser. La trame elle-meme part deja en
+    // `event:new`, et aucun ecran ne lit `lastEventAt` depuis ce push.
+    if (!row || row.previous === status) return;
+
+    // Changement : la machine ENTIERE, meme projection que la lecture HTTP.
+    await this.machineUpdates.broadcast(machineId);
+  }
+
+  /**
+   * Transition d'episode d'un capteur : OUVERTURE en file, le reste en ligne.
+   *
+   * La DECISION (`episodes.observe`) a deja ete prise, en ligne, par
+   * l'appelant : le registre d'episodes est en memoire et ne doit pas changer
+   * de processus. Seuls les EFFETS de l'ouverture partent en file.
+   *
+   * `cleared` (fermeture de la fenetre de validation) reste en ligne : une
+   * mise a jour, sans destinataire ni ordre.
+   */
+  private async onEpisode(
+    machine: any,
+    metric: string,
+    transition: string,
+    band: string,
+    event: { id: string },
+    ticket: { priority: string; description: string; errorCode?: string | null },
+  ) {
+    if (transition === 'opened') {
+      await this.faultOpened(machine, event, metric, band, ticket);
+    } else {
+      await this.onEpisodeTransition(machine, metric, transition, band, event);
+    }
+  }
+
+  /**
+   * Programme les effets d'une panne qui s'ouvre : demande de validation,
+   * ordre de reparation, niveau 1 d'escalade.
+   *
+   * ═══ POURQUOI UNE FILE ═══
+   *
+   * Une erreur passagere (base, reseau) pendant ces ~15 requetes PERDAIT
+   * l'ordre : l'episode etait ouvert en memoire, la trame suivante disait
+   * `ongoing`, et plus rien ne le recreait. En file, le travail reessaie
+   * (5 fois, 2 s puis le double). Sans QUEUE_REDIS_URL : en ligne, attendu,
+   * comme avant.
+   *
+   * L'EVENEMENT fait l'identifiant : une panne = un travail, meme demande deux
+   * fois. Et chaque etape est rejouable — `validation.open` reutilise la
+   * demande ouverte, et `RepairOrder.eventId` est unique.
+   */
+  private async faultOpened(
+    machine: { id: string },
+    event: { id: string },
+    metric: string,
+    band: string,
+    ticket: { priority: string; description: string; errorCode?: string | null },
+  ) {
+    await this.queue.add<FaultOpenedJob>(
+      FAULT_OPENED_QUEUE,
+      {
+        machineId: machine.id,
+        eventId: event.id,
+        metric,
+        band,
+        priority: ticket.priority,
+        description: ticket.description,
+        errorCode: ticket.errorCode ?? null,
+      },
+      { jobId: `fault__${event.id}`, attempts: 5, backoffMs: 2_000 },
+    );
+  }
+
+  /** Execute un travail `fault-opened`, en file ou en ligne. */
+  private async processFaultOpened(job: FaultOpenedJob) {
+    // La machine est RELUE : le travail peut s'executer apres un reessai, et
+    // rodage ou sommeil ont pu changer depuis la trame. C'est l'etat au moment
+    // d'ouvrir l'ordre qui compte.
+    const machine = await this.prisma.machine.findUnique({
+      where: { id: job.machineId },
+      select: {
+        id: true,
+        companyId: true,
+        name: true,
+        learningMode: true,
+        sleepMode: true,
+        sleepReason: true,
+      },
     });
-    // Émettre la mise à jour machine en temps réel, avec la MÊME projection
-    // que la lecture HTTP. Sans les relations, le dashboard recevait une
-    // machine sans boîtier, sans zone et sans techniciens toutes les 2 s, et
-    // les effaçait à l'écran alors qu'ils étaient intacts en base.
-    const updatedMachine = await this.prisma.machine.findUnique({
-      where: { id: machineId },
-      include: MACHINE_REALTIME_VIEW,
+    if (!machine) return; // supprimee entre-temps : plus rien a ouvrir
+    const event = await this.prisma.event.findUnique({ where: { id: job.eventId } });
+    if (!event) return;
+
+    // La regle est resolue UNE fois : elle designe a la fois les destinataires
+    // de la validation (niveau 1) et l'echelle de l'ordre.
+    const policy = await this.escalation.findMatchingRule({
+      machineId: machine.id,
+      priority: job.priority,
     });
-    if (updatedMachine) this.wsGateway.emitMachineUpdate(updatedMachine.companyId, updatedMachine);
+    const level1UserIds = policy?.levels[0]?.users.map((u) => u.userId) ?? [];
+
+    await this.onEpisodeTransition(machine, job.metric, 'opened', job.band, event, level1UserIds);
+    try {
+      await this.createAutoTicket(
+        machine,
+        event,
+        job.priority,
+        job.description,
+        job.errorCode ?? undefined,
+        policy,
+      );
+    } catch (err) {
+      // Reessai apres un ordre deja cree (l'echec a eu lieu plus loin, dans
+      // l'escalade par exemple) : l'ordre existe, le travail est fait. Le
+      // niveau 1 manquant, s'il manque, est repris par le passage d'escalade.
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+        this.logger.warn(`Ordre deja cree pour l'evenement ${job.eventId} — reessai sans effet`);
+        return;
+      }
+      throw err;
+    }
   }
 
   /**
@@ -482,6 +676,8 @@ export class MqttGatewayService implements OnModuleInit, OnModuleDestroy {
      */
     band: string,
     event?: { id?: string },
+    /** Techniciens du niveau 1 de la regle d'escalade ; vide = repli MachineTechnician. */
+    targetUserIds: string[] = [],
   ) {
     if (transition !== 'opened' && transition !== 'cleared') return;
     if (machine.learningMode === 'SHADOW' || machine.sleepMode === true) return;
@@ -496,6 +692,7 @@ export class MqttGatewayService implements OnModuleInit, OnModuleDestroy {
           windowStart: new Date(),
           detectedEventType: band,
           eventId: event?.id ?? null,
+          targetUserIds,
         });
       } else {
         await this.validation.closeWindow(machine.id, metric as any, new Date());
@@ -622,7 +819,6 @@ export class MqttGatewayService implements OnModuleInit, OnModuleDestroy {
       'ANOMALY',
     );
 
-    await this.onEpisodeTransition(machine, 'ML_CURRENT', 'opened', 'ANOMALY', event);
 
     // Ce que la phrase dit, et ce qu'elle ne dit pas. Elle nomme le mecanisme
     // reel — un score appris compare a un seuil — et le modele qui l'a produit.
@@ -638,13 +834,11 @@ export class MqttGatewayService implements OnModuleInit, OnModuleDestroy {
     // depassement mesure de 9 A. `createAutoTicket` est reutilise TEL QUEL —
     // rodage, sommeil, politique d'escalade, fiche de connaissance et
     // instantane capteurs s'appliquent donc a l'identique.
-    await this.createAutoTicket(
-      machine,
-      event,
-      'HIGH',
+    await this.faultOpened(machine, event, 'ML_CURRENT', 'ANOMALY', {
+      priority: 'HIGH',
       description,
-      'ML_ANOMALY_CURRENT',
-    );
+      errorCode: 'ML_ANOMALY_CURRENT',
+    });
   }
 
   private async createAutoTicket(
@@ -653,6 +847,8 @@ export class MqttGatewayService implements OnModuleInit, OnModuleDestroy {
     priority: string,
     description: string,
     errorCode?: string,
+    /** Regle deja resolue par l'appelant ; `undefined` = a resoudre ici. */
+    resolvedPolicy?: Awaited<ReturnType<EscalationService['findMatchingRule']>>,
   ) {
     // ============================================
     // SHADOW MODE - Apprentissage silencieux
@@ -703,10 +899,10 @@ export class MqttGatewayService implements OnModuleInit, OnModuleDestroy {
     // telemetrie et la trace de la panne survivent intactes. On refuse
     // seulement d'OUVRIR UN ORDRE que personne ne recevra — un ordre sans
     // destinataire n'est pas une alerte, c'est une ligne qui vieillit.
-    const policy = await this.escalation.findMatchingRule({
-      machineId: machine.id,
-      priority,
-    });
+    const policy =
+      resolvedPolicy !== undefined
+        ? resolvedPolicy
+        : await this.escalation.findMatchingRule({ machineId: machine.id, priority });
     if (!policy) {
       this.logger.error(
         `[ESCALADE MANQUANTE] Ordre REFUSE — ${machine.name} (societe ${machine.companyId}) : ` +
@@ -718,7 +914,7 @@ export class MqttGatewayService implements OnModuleInit, OnModuleDestroy {
     }
 
     // Chercher dans la base de connaissances
-    const knowledgeHint = await this.kbHints.fetchHint(errorCode);
+    const knowledgeHint = await this.kbHints.fetchHint(errorCode, machine);
 
     // Construire le snapshot capteurs
     const sensorSnapshot = await this.snapshot.build(machine.id, event?.sensorType);
@@ -741,7 +937,9 @@ export class MqttGatewayService implements OnModuleInit, OnModuleDestroy {
     this.logger.log(`Ticket AUTO créé: ${ticket.id} | ${machine.name} | ${priority} | ${description}`);
         this.wsGateway.emitNewTicket(machine.companyId, ticket);
     // Déclencher l'escalade niveau 1
-    await this.escalation.triggerEscalation(ticket.id, 1);
+    // La politique vient d'etre trouvee pour CE ticket : pas de second
+    // rapprochement.
+    await this.ladder.start(ticket.id, policy);
 
     return ticket;
   }

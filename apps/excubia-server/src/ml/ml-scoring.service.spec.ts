@@ -135,3 +135,34 @@ describe('MlScoringService — mode shadow / active', () => {
     expect(upserts).toEqual([]);
   });
 });
+
+describe('MlScoringService — plafond d appels au sidecar', () => {
+  it('au plafond, refuse SANS attendre ; la place liberee, accepte de nouveau', async () => {
+    let release!: () => void;
+    const pending = new Promise<void>((r) => (release = r));
+    const score = jest.fn(async () => {
+      await pending;
+      return { anomaly_score: 0.1, threshold: 0.7, alert: false } as never;
+    });
+    const service = new MlScoringService(
+      {} as unknown as PrismaService,
+      {} as unknown as MlBaselineService,
+      { score } as unknown as MlSidecarClient,
+      new ConfigService({ ml: { enabled: true, mode: 'shadow', maxConcurrent: 1 } }),
+    );
+    const bounded = (service as unknown as {
+      scoreBounded: (f: unknown) => Promise<unknown>;
+    }).scoreBounded.bind(service);
+
+    const first = bounded({});
+    // Le second n'attend pas la place : il leve tout de suite, et
+    // `handleWindow` prend alors son chemin FAIL CLOSED (score nul).
+    await expect(bounded({})).rejects.toThrow('sidecar sature');
+    expect(score).toHaveBeenCalledTimes(1);
+
+    release();
+    await first;
+    await expect(bounded({})).resolves.toBeDefined();
+    expect(score).toHaveBeenCalledTimes(2);
+  });
+});

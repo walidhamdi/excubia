@@ -16,19 +16,18 @@ import { PrismaClient } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
 import request from 'supertest';
 import { SYSTEM_ROLES } from '../src/rbac/permissions.catalog';
+import { PrincipalService } from '../src/auth/principal.service';
+import { systemRoleId } from './role-fixtures';
 
 /**
  * Depuis RBAC v2, un compte SANS role n'a AUCUNE permission : les guards
  * refusent tout. Les fixtures creaient les comptes directement en base, donc
  * sans `roleId` — elles doivent desormais rattacher chaque compte au role
- * systeme correspondant a son enum. C'est le harnais qui rattrape le produit,
+ * de base DE SA SOCIETE correspondant a son enum. C'est le harnais qui rattrape le produit,
  * pas l'inverse.
  */
-const roleIdFor = async (prisma: PrismaClient, legacy: string) => {
-  const slug = SYSTEM_ROLES.find((r) => r.legacyEnum === legacy)!.slug;
-  const role = await prisma.accessRole.findUnique({ where: { slug } });
-  return role!.id;
-};
+const roleIdFor = async (prisma: PrismaClient, legacy: string, companyId: string | null) =>
+  systemRoleId(prisma, companyId, SYSTEM_ROLES.find((r) => r.legacyEnum === legacy)!.slug);
 
 const TEST_DATABASE_URL = process.env.DATABASE_URL_TEST;
 const describeWithDb = TEST_DATABASE_URL ? describe : describe.skip;
@@ -112,7 +111,7 @@ describeWithDb('Isolation multi-tenant (e2e)', () => {
    */
   async function truncateAll() {
     await prisma.$executeRawUnsafe(`
-      TRUNCATE TABLE "MachineTechnician", "JetsonHeartbeat", "Jetson", "DowntimeAlert",
+      TRUNCATE TABLE "MachineTechnician", "JetsonHeartbeat", "Jetson",
         "EscalationNotification", "ReinforcementRequest", "RepairOrder", "Event",
         "PlannedStop", "Machine", "Zone", "User", "Company" RESTART IDENTITY CASCADE;
     `);
@@ -136,7 +135,7 @@ describeWithDb('Isolation multi-tenant (e2e)', () => {
         email: 'super@test.local',
         password,
         role: 'SUPER_ADMIN',
-        roleId: await roleIdFor(prisma, 'SUPER_ADMIN'),
+        roleId: await roleIdFor(prisma, 'SUPER_ADMIN', null),
         companyId: null,
       },
     });
@@ -146,7 +145,7 @@ describeWithDb('Isolation multi-tenant (e2e)', () => {
         email: 'admin-a@test.local',
         password,
         role: 'CLIENT_ADMIN',
-        roleId: await roleIdFor(prisma, 'CLIENT_ADMIN'),
+        roleId: await roleIdFor(prisma, 'CLIENT_ADMIN', companyA.id),
         companyId: companyA.id,
       },
     });
@@ -156,7 +155,7 @@ describeWithDb('Isolation multi-tenant (e2e)', () => {
         email: 'admin-b@test.local',
         password,
         role: 'CLIENT_ADMIN',
-        roleId: await roleIdFor(prisma, 'CLIENT_ADMIN'),
+        roleId: await roleIdFor(prisma, 'CLIENT_ADMIN', companyB.id),
         companyId: companyB.id,
       },
     });
@@ -166,7 +165,7 @@ describeWithDb('Isolation multi-tenant (e2e)', () => {
         email: 'tech-a@test.local',
         password,
         role: 'TECHNICIAN',
-        roleId: await roleIdFor(prisma, 'TECHNICIAN'),
+        roleId: await roleIdFor(prisma, 'TECHNICIAN', companyA.id),
         companyId: companyA.id,
       },
     });
@@ -481,20 +480,50 @@ describeWithDb('Isolation multi-tenant (e2e)', () => {
         .set(auth('pas-un-token'))
         .expect(401);
 
-      await prisma.user.update({
+      const deactivated = await prisma.user.update({
         where: { email: 'tech-a@test.local' },
         data: { isActive: false },
       });
-      // Le principal est recharge en base a chaque requete : la desactivation
+      // Ecriture HORS API : c'est au test d'invalider, comme le fait
+      // UsersService.update.
+      await app.get(PrincipalService).invalidateUser(deactivated.id);
+      // Le principal est recharge a chaque requete : la desactivation
       // prend effet immediatement, sans attendre l'expiration du token.
       await request(app.getHttpServer())
         .get('/machines')
         .set(auth(tokens.techA))
         .expect(401);
-      await prisma.user.update({
+      const reactivated = await prisma.user.update({
         where: { email: 'tech-a@test.local' },
         data: { isActive: true },
       });
+      await app.get(PrincipalService).invalidateUser(reactivated.id);
+    });
+
+    it('desactiver une SOCIETE coupe tous ses comptes, et aucun autre', async () => {
+      const put = (isActive: boolean) =>
+        request(app.getHttpServer())
+          .put(`/companies/${ids.companyA}`)
+          .set(auth(tokens.superAdmin))
+          .send({ isActive })
+          .expect(200);
+
+      await put(false);
+      try {
+        // Jetons emis AVANT : refuses a la requete suivante, par l'API.
+        await request(app.getHttpServer()).get('/machines').set(auth(tokens.adminA)).expect(401);
+        await request(app.getHttpServer()).get('/machines').set(auth(tokens.techA)).expect(401);
+        // Et plus de nouvelle session non plus.
+        await request(app.getHttpServer())
+          .post('/auth/login')
+          .send({ email: 'admin-a@test.local', password: PASSWORD })
+          .expect(401);
+        // L'autre societe n'est pas touchee.
+        await request(app.getHttpServer()).get('/machines').set(auth(tokens.adminB)).expect(200);
+      } finally {
+        await put(true);
+      }
+      await request(app.getHttpServer()).get('/machines').set(auth(tokens.adminA)).expect(200);
     });
   });
 
@@ -702,10 +731,12 @@ describeWithDb('Isolation multi-tenant (e2e)', () => {
 
       // Le serveur mint le matricule : c'est CETTE chaine qu'on flashe.
       expect(res.body.matricule).toBeTruthy();
-      // Il n'appartient encore a personne — l'allocation est une decision
-      // d'admin, posterieure et separee.
-      expect(res.body.status).toBe('UNALLOCATED');
-      expect(res.body.machine).toBeNull();
+      // Il n'appartient encore a personne : il est seulement DETECTE, avec un
+      // code d'appairage a reclamer — rien n'est ecrit en flotte.
+      expect(res.body.status).toBe('DETECTED');
+      expect(res.body.pairingCode).toBeTruthy();
+      expect(res.body.machineId).toBeNull();
+      expect(await prisma.jetson.count({ where: { matricule: res.body.matricule } })).toBe(0);
       // Et surtout : aucune machine n'a ete fabriquee au passage.
       expect(await prisma.machine.count()).toBe(machinesBefore);
     });
@@ -742,12 +773,118 @@ describeWithDb('Isolation multi-tenant (e2e)', () => {
       expect(res.body.lastKnownIp).toBe('192.168.1.99');
     });
 
-    it("refuse un matricule inconnu de la flotte", async () => {
-      await request(app.getHttpServer())
+    it("un matricule inconnu de la flotte reste detecte, sans ligne en base", async () => {
+      const res = await request(app.getHttpServer())
         .post('/jetsons/enroll')
         .set('x-enrollment-secret', SECRET!)
         .send({ matricule: 'matricule-invente', jetsonIp: '10.0.0.9' })
+        .expect(201);
+      expect(res.body.status).toBe('DETECTED');
+      expect(await prisma.jetson.count({ where: { matricule: 'matricule-invente' } })).toBe(0);
+    });
+
+    // ---- Liaison par l'admin d'usine, sans SUPER_ADMIN -------------------
+
+    const tokenOf = async (companyId: string) =>
+      (await prisma.company.findUniqueOrThrow({ where: { id: companyId } })).enrollmentToken;
+
+    it("jeton de societe : le boitier rejoint SA societe, visible de son admin seul", async () => {
+      const res = await request(app.getHttpServer())
+        .post('/jetsons/enroll')
+        .set('x-enrollment-secret', SECRET!)
+        .set('x-company-token', await tokenOf(ids.companyA))
+        .send({ name: 'AUTO-A', jetsonIp: '10.0.0.21' })
+        .expect(201);
+      expect(res.body.status).toBe('AVAILABLE');
+      expect(res.body.companyId).toBe(ids.companyA);
+
+      const availableA = await request(app.getHttpServer())
+        .get('/jetsons/available')
+        .set('Authorization', `Bearer ${tokens.adminA}`)
+        .expect(200);
+      expect(availableA.body.map((j: any) => j.label)).toContain('AUTO-A');
+
+      const availableB = await request(app.getHttpServer())
+        .get('/jetsons/available')
+        .set('Authorization', `Bearer ${tokens.adminB}`)
+        .expect(200);
+      expect(availableB.body.map((j: any) => j.label)).not.toContain('AUTO-A');
+    });
+
+    it('jeton de societe inconnu : 401', async () => {
+      await request(app.getHttpServer())
+        .post('/jetsons/enroll')
+        .set('x-enrollment-secret', SECRET!)
+        .set('x-company-token', 'pas-un-jeton')
+        .send({ name: 'X' })
+        .expect(401);
+    });
+
+    it("le jeton n'est remis qu'a l'admin de la societe", async () => {
+      const res = await request(app.getHttpServer())
+        .get('/jetsons/enrollment-token')
+        .set('Authorization', `Bearer ${tokens.adminA}`)
+        .expect(200);
+      expect(res.body.enrollmentToken).toBe(await tokenOf(ids.companyA));
+
+      await request(app.getHttpServer())
+        .get(`/jetsons/enrollment-token?companyId=${ids.companyB}`)
+        .set('Authorization', `Bearer ${tokens.adminA}`)
+        .expect(403);
+      await request(app.getHttpServer())
+        .get('/jetsons/enrollment-token')
+        .set('Authorization', `Bearer ${tokens.techA}`)
+        .expect(403);
+    });
+
+    it("code d'appairage : l'admin d'usine reclame et lie en un geste", async () => {
+      const enrolled = await request(app.getHttpServer())
+        .post('/jetsons/enroll')
+        .set('x-enrollment-secret', SECRET!)
+        .send({ name: 'CODE-A', jetsonIp: '10.0.0.22' })
+        .expect(201);
+      expect(enrolled.body.status).toBe('DETECTED');
+      const code: string = enrolled.body.pairingCode;
+      expect(code).toMatch(/^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+
+      // L'admin B ne peut pas l'envoyer sur une machine de A.
+      await request(app.getHttpServer())
+        .post('/jetsons/claim')
+        .set('Authorization', `Bearer ${tokens.adminB}`)
+        .send({ code, machineId: ids.machineA })
         .expect(400);
+
+      const claimed = await request(app.getHttpServer())
+        .post('/jetsons/claim')
+        .set('Authorization', `Bearer ${tokens.adminA}`)
+        .send({ code: code.toLowerCase(), machineId: ids.machineA })
+        .expect(201);
+      expect(claimed.body.status).toBe('BOUND');
+      expect(claimed.body.companyId).toBe(ids.companyA);
+      expect(claimed.body.machine.id).toBe(ids.machineA);
+
+      // Consomme : il n'est plus reclamable, ni liste parmi les detectes.
+      await request(app.getHttpServer())
+        .post('/jetsons/claim')
+        .set('Authorization', `Bearer ${tokens.adminA}`)
+        .send({ code, machineId: ids.machineA2 })
+        .expect(404);
+    });
+
+    it("code d'appairage : machine deja surveillee refusee, l'appareil reste detecte", async () => {
+      await prisma.jetson.create({ data: { label: 'Occupant', companyId: ids.companyA, machineId: ids.machineA } });
+      const enrolled = await request(app.getHttpServer())
+        .post('/jetsons/enroll')
+        .set('x-enrollment-secret', SECRET!)
+        .send({ name: 'CODE-B' })
+        .expect(201);
+
+      await request(app.getHttpServer())
+        .post('/jetsons/claim')
+        .set('Authorization', `Bearer ${tokens.adminA}`)
+        .send({ code: enrolled.body.pairingCode, machineId: ids.machineA })
+        .expect(409);
+      expect(await prisma.jetson.count({ where: { matricule: enrolled.body.matricule } })).toBe(0);
     });
 
     afterEach(async () => {

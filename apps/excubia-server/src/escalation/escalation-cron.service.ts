@@ -1,89 +1,46 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
-import { PrismaService } from '../prisma/prisma.service';
-import { EscalationService } from './escalation.service';
-import { EscalationDeliveryService } from './escalation-delivery.service';
+import { EscalationLadderService } from './escalation-ladder.service';
+import { QueueService } from '../queue/queue.service';
+
+/** Travail periodique BullMQ qui porte le passage d'escalade. */
+export const ESCALATION_SWEEP_QUEUE = 'escalation-sweep';
+const SWEEP_EVERY_MS = 30_000;
 
 /**
- * Owns the every-30s job that scans pending tickets and triggers escalation
- * notifications when delay thresholds have elapsed. Extracted from
- * EscalationService.checkPendingTickets (escalation.service.ts:419-467)
- * verbatim; behavior preserved byte-for-byte.
- *
- * Lives in its own service to centralize the @Cron declaration and to keep
- * the orchestration concern separate from the rule/level CRUD concern that
- * still lives in EscalationService.
+ * Porte le passage toutes les 30 s. La progression elle-meme (niveaux,
+ * tentatives, rappels, pauses) vit dans `EscalationLadderService`.
  */
 @Injectable()
-export class EscalationCronService {
+export class EscalationCronService implements OnModuleInit {
   private readonly logger = new Logger(EscalationCronService.name);
 
   constructor(
-    private prisma: PrismaService,
-    private escalation: EscalationService,
-    private delivery: EscalationDeliveryService,
+    private ladder: EscalationLadderService,
+    private queue: QueueService,
   ) {}
 
-  // ============================================
-  // CRON - Vérifie toutes les 30s les tickets non pris en charge
-  // ============================================
-  @Cron('*/30 * * * * *')
-  async checkPendingTickets() {
-    const now = Date.now();
-    // Tickets OPEN ou ASSIGNED non résolus
-    const tickets = await this.prisma.repairOrder.findMany({
-      where: {
-        status: { in: ['OPEN', 'ASSIGNED', 'IN_PROGRESS'] },
-      },
-      include: { machine: true },
+  /**
+   * AVEC BullMQ, le passage est un travail periodique de la file : UNE
+   * execution par echeance pour tout le cluster. Un `@Cron` tourne sur chaque
+   * replica — deux replicas, deux passages concurrents, et deux notifications
+   * pour le meme niveau.
+   */
+  async onModuleInit() {
+    await this.queue.schedule(ESCALATION_SWEEP_QUEUE, () => this.checkPendingTickets(), {
+      every: SWEEP_EVERY_MS,
     });
+  }
 
-    for (const ticket of tickets) {
-      const createdAt = new Date(ticket.createdAt).getTime();
-      const elapsedMinutes = Math.floor((now - createdAt) / 60000);
+  /** SANS BullMQ seulement : le processus unique fait son propre passage. */
+  @Cron('*/30 * * * * *')
+  async onTick() {
+    if (this.queue.enabled) return;
+    await this.checkPendingTickets();
+  }
 
-      // Trouver la règle d'escalade pour cette machine
-      const rule = await this.escalation.findMatchingRule(ticket);
-      if (!rule || !rule.levels) continue;
-
-      // Si le ticket est déjà pris en charge, ne pas escalader
-      if (ticket.status !== 'OPEN') continue;
-
-      // Pour chaque niveau, vérifier s'il doit être déclenché
-      for (const level of rule.levels.sort((a: any, b: any) => a.level - b.level)) {
-        if (elapsedMinutes < level.delayMinutes) continue;
-
-        // Vérifier si déjà notifié
-        const existing = await this.prisma.escalationNotification.findFirst({
-          where: { ticketId: ticket.id, levelId: level.id },
-        });
-        if (existing) continue;
-
-        // Déclencher la notification
-        this.logger.log(`[CRON ESCALADE] Ticket ${ticket.id.slice(0, 8)} → Niveau ${level.level} (${elapsedMinutes} min)`);
-        for (const levelUser of level.users) {
-          for (const channel of level.channels) {
-            await this.prisma.escalationNotification.create({
-              data: {
-                ticketId: ticket.id,
-                levelId: level.id,
-                userId: levelUser.userId,
-                channel,
-              },
-            });
-          }
-        }
-
-        // …et la LIVRER. La trace en base disait qui aurait du etre prevenu ;
-        // elle ne prevenait personne. C'est le maillon qui manquait.
-        await this.delivery.deliver({
-          ticketId: ticket.id,
-          machineName: ticket.machine?.name ?? 'machine inconnue',
-          levelNumber: level.level,
-          userIds: level.users.map((u: { userId: string }) => u.userId),
-          description: ticket.description,
-        });
-      }
-    }
+  /** Fait avancer l'echelle de chaque ordre sans reponse. Voir `EscalationLadderService`. */
+  async checkPendingTickets() {
+    await this.ladder.sweep();
   }
 }

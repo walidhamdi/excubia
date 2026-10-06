@@ -8,12 +8,14 @@
 #   postgres   — TimescaleDB (Prisma target)
 #   mosquitto  — MQTT broker (edge publishes here, backend subscribes)
 #   minio      — S3 storage (reports, audio, images)
+#   redis      — cache + shared rate-limit / lockout counters (optional for
+#                the backend: without REDIS_URL it falls back to memory)
+#   redis-queue — BullMQ job queues, noeviction + AOF (optional: without
+#                QUEUE_REDIS_URL jobs run inline, as before)
 #   backend    — NestJS API (built from ./Dockerfile)
 #
 # NOT included:
-#   redis      — declared in package.json (bullmq) but zero code imports it
-#                (audit BV-9). Would be dead infra.
-#   grafana    — same category as redis — no data source ever wired.
+#   grafana    — no data source ever wired.
 #
 # Frontend and edge each have their OWN compose in their own folders. They
 # reach this stack over the host (localhost) because they run in separate
@@ -54,6 +56,52 @@ services:
     networks:
       - excubia-network
 
+  # Cache (principal d'authentification, agregats de tableau de bord) et
+  # compteurs partages (plafond de debit, verrouillage de connexion).
+  # OPTIONNEL pour le backend : sans REDIS_URL il retombe sur la memoire.
+  #
+  # Aucune persistance : tout ce qui vit ici se reconstruit (cache) ou n'a pas
+  # a survivre (compteurs). `volatile-lru` n'evince que des cles a TTL, et
+  # toutes les cles actuelles en ont un. Une future file BullMQ exigera
+  # `noeviction` : elle aura sa propre instance, voir docs/performance-and-scaling.md.
+  redis:
+    image: redis:7-alpine
+    container_name: excubia-redis
+    restart: always
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "volatile-lru"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks:
+      - excubia-network
+
+  # Files de travaux BullMQ — une instance A PART du cache, et c'est voulu.
+  # BullMQ exige `noeviction` : une file qui evince perd des travaux (un ordre
+  # de reparation, une notification). Le cache, lui, doit pouvoir evincer. Et
+  # une file se PERSISTE (AOF) : un redemarrage ne doit pas oublier un
+  # reessai programme. OPTIONNEL pour le backend : sans QUEUE_REDIS_URL, les
+  # travaux s'executent en ligne.
+  redis-queue:
+    image: redis:7-alpine
+    container_name: excubia-redis-queue
+    restart: always
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory-policy", "noeviction"]
+    ports:
+      - "${QUEUE_REDIS_PORT:-6380}:6379"
+    volumes:
+      - excubia_redis_queue:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks:
+      - excubia-network
+
   minio:
     image: minio/minio
     container_name: excubia-minio
@@ -90,6 +138,10 @@ services:
         condition: service_started
       minio:
         condition: service_started
+      redis:
+        condition: service_healthy
+      redis-queue:
+        condition: service_healthy
     environment:
       NODE_ENV: production
       PORT: 3001
@@ -97,6 +149,15 @@ services:
       # Service names — Docker's built-in DNS resolves them on this compose network.
       DATABASE_URL: postgresql://${POSTGRES_USER:-excubia}:${POSTGRES_PASSWORD:-excubia2026}@postgres:5432/${POSTGRES_DB:-excubia}
       MQTT_BROKER_URL: mqtt://mosquitto:1883
+      # Partage cache et compteurs entre replicas. A retirer pour revenir au
+      # tout-memoire (instance unique).
+      REDIS_URL: redis://redis:6379
+      # Files BullMQ (reessais, envois uniques entre replicas). A retirer pour
+      # revenir aux travaux en ligne.
+      QUEUE_REDIS_URL: redis://redis-queue:6379
+      # Ce conteneur INGERE (MQTT). Pour ajouter des replicas d'API, les lancer
+      # avec INGESTION_ENABLED=false — un seul processus doit ingerer.
+      INGESTION_ENABLED: ${INGESTION_ENABLED:-true}
       # ---- Scoring ML ----------------------------------------------------
       # Le sidecar a son PROPRE compose (apps/excubia-ml/docker-compose.yml),
       # comme le frontend et l'edge. Volontairement absent de `depends_on` :
@@ -145,6 +206,7 @@ volumes:
   excubia_postgres:
   excubia_mosquitto:
   excubia_minio:
+  excubia_redis_queue:
 
 networks:
   # Declared external — it's created ONCE (see README below) and shared by

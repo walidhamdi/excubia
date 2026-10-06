@@ -33,6 +33,29 @@ export function classifyCurrent(rms: number): CurrentState {
   return 'OVERCURRENT';
 }
 
+/**
+ * Capteur de courant BLOQUE — regle physique, PAS le modele (EXCUBIA-25).
+ *
+ * Un capteur fige a 3,5 A tombe au milieu de la bande RUNNING : `classifyCurrent`
+ * dit RUNNING, la sonde de vie voit un appareil qui publie, et l'Isolation
+ * Forest le classe au 89e-91e percentile (0/50 episodes). Seul l'effondrement de
+ * la variance le trahit.
+ *
+ * Jugee sur la fenetre de 60 s / pas 10 s de `ml/window-features` (ecart-type
+ * ddof = 1), la meme que celle de l'entrainement. Mesure (rapport v3) : 0
+ * declenchement sur 1 050 146 fenetres saines, 50/50 episodes bloques detectes.
+ * `mean > 1.0` ecarte l'arret et la veille, naturellement plats.
+ *
+ * Hors de `SENSOR_THRESHOLDS` : ces deux valeurs n'ont pas de copie cote
+ * simulateur, l'obligation de synchronisation ne s'y applique pas.
+ */
+export const STUCK_CURRENT_MEAN_ABOVE = 1.0;
+export const STUCK_CURRENT_STD_BELOW = 0.1;
+
+export function isStuckCurrent(window: { mean: number; std: number }): boolean {
+  return window.mean > STUCK_CURRENT_MEAN_ABOVE && window.std < STUCK_CURRENT_STD_BELOW;
+}
+
 export type VibrationState = 'NORMAL' | 'WARNING' | 'ANOMALY';
 
 /** ≤0.5 NORMAL · >0.5–≤0.8 WARNING · >0.8 ANOMALY. */

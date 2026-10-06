@@ -8,10 +8,13 @@ import {
   Param,
   Query,
   Headers,
+  Ip,
 } from '@nestjs/common';
 import { MachinesService } from './machines.service';
 import { MachineEnrollmentService, type EnrollDeviceDto } from './machine-enrollment.service';
 import { Public } from '../auth/public.decorator';
+import { Throttle } from '@nestjs/throttler';
+import { ENROLL_THROTTLE } from './enroll-throttle';
 import { CurrentUser } from '../auth/current-user.decorator';
 import type { AuthUser } from '../auth/auth-user';
 import { ValidatedBody } from '../common/validation.pipe';
@@ -94,13 +97,21 @@ export class MachinesController {
    * @Public() au sens du JWT uniquement : le boitier n'a pas de session, il est
    * authentifie par le secret plateforme `x-enrollment-secret`.
    */
+  @Throttle(ENROLL_THROTTLE)
   @Public()
   @Post('register')
   register(
-    @ValidatedBody(enrollSchema) data: EnrollDeviceDto & { enrollmentSecret?: string },
+    @ValidatedBody(enrollSchema) data: EnrollDeviceDto & { enrollmentSecret?: string; companyToken?: string },
     @Headers('x-enrollment-secret') headerSecret?: string,
+    @Headers('x-company-token') headerCompanyToken?: string,
+    @Ip() sourceIp?: string,
   ) {
-    return this.enrollmentService.enroll(headerSecret || data?.enrollmentSecret, data);
+    return this.enrollmentService.enroll(
+      headerSecret || data?.enrollmentSecret,
+      data,
+      headerCompanyToken || data?.companyToken || undefined,
+      sourceIp,
+    );
   }
 
   // ---- Affectation zone / techniciens (CLIENT_ADMIN) ----------------------

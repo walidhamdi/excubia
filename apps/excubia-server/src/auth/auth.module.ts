@@ -6,6 +6,7 @@ import { AuthService } from './auth.service';
 import { AuthAuditService } from './auth-audit.service';
 import { TokenService } from './token.service';
 import { LoginAttemptRegistry } from './login-attempt.registry';
+import { PrincipalService } from './principal.service';
 import type { AppConfig } from '../config/configuration';
 
 /**
@@ -30,9 +31,16 @@ import type { AppConfig } from '../config/configuration';
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, AuthAuditService, TokenService, LoginAttemptRegistry],
+  providers: [AuthService, AuthAuditService, TokenService, LoginAttemptRegistry, PrincipalService],
   // JwtModule is re-exported so AppModule can resolve JwtService when it
   // registers JwtAuthGuard as a global APP_GUARD.
-  exports: [AuthService, AuthAuditService, TokenService, LoginAttemptRegistry, JwtModule],
+  exports: [
+    AuthService,
+    AuthAuditService,
+    TokenService,
+    LoginAttemptRegistry,
+    PrincipalService,
+    JwtModule,
+  ],
 })
 export class AuthModule {}

@@ -78,6 +78,55 @@ export interface AppConfig {
      * un instant qui n'existe plus.
      */
     timeoutMs: number;
+    /**
+     * Appels simultanes au sidecar, au plus. Au-dela, la fenetre prend le
+     * chemin FAIL CLOSED (statistiques ecrites, score nul) au lieu d'attendre :
+     * une fenetre scoree en retard porte sur une chaine `delta_lag1` perimee.
+     */
+    maxConcurrent: number;
+  };
+  /**
+   * Redis OPTIONNEL. `url` absente = cache, plafond de debit et verrouillage de
+   * connexion en memoire, par processus — suffisant pour une instance unique.
+   */
+  redis: {
+    url?: string;
+    /** Prefixe de toutes les cles, pour partager une instance sans collision. */
+    keyPrefix: string;
+  };
+  /**
+   * Files de travaux (BullMQ). OPTIONNEL : sans `redisUrl`, chaque travail
+   * s'execute EN LIGNE, attendu, comme avant les files — sans reessai.
+   *
+   * Une instance Redis A PART de celle du cache : BullMQ exige
+   * `maxmemory-policy noeviction` (une file evincee perd des travaux), la ou
+   * le cache veut au contraire evincer.
+   */
+  /**
+   * Ce processus INGERE-t-il ? Vrai par defaut : une instance unique fait tout.
+   *
+   * En deploiement a plusieurs replicas, EXACTEMENT UN processus doit avoir
+   * `true`. L'ingestion tient en memoire l'etat qui ne se partage pas —
+   * episodes de panne, series d'etat, fenetres ML, cadence des boitiers — et
+   * deux abonnes MQTT ouvriraient chaque ordre deux fois. Les autres replicas
+   * (`false`) servent l'API, les sockets et les travaux en file.
+   */
+  ingestion: {
+    enabled: boolean;
+  };
+  queue: {
+    redisUrl?: string;
+    /** Prefixe des cles BullMQ. */
+    prefix: string;
+  };
+  auth: {
+    /**
+     * Duree de vie du principal en cache. Ce n'est PAS la fenetre pendant
+     * laquelle un droit retire survit : chaque ecriture sur un compte ou un
+     * role invalide sa cle. C'est la borne haute pour une ecriture faite hors
+     * API (SQL direct). 0 desactive le cache.
+     */
+    principalCacheTtlSec: number;
   };
 }
 
@@ -134,6 +183,23 @@ export const loadAppConfig = (): AppConfig => ({
         : 'shadow',
     sidecarUrl: process.env.ML_SIDECAR_URL ?? 'http://excubia-ml:8000',
     timeoutMs: parseInt(process.env.ML_SIDECAR_TIMEOUT_MS ?? '2000', 10),
+    maxConcurrent: parseInt(process.env.ML_SIDECAR_MAX_CONCURRENT ?? '8', 10),
+  },
+  redis: {
+    url: process.env.REDIS_URL || undefined,
+    keyPrefix: process.env.REDIS_KEY_PREFIX ?? 'excubia:',
+  },
+  ingestion: {
+    // `!== 'false'` : active sauf refus EXPLICITE — l'instance unique d'avant
+    // continue d'ingerer sans rien ecrire.
+    enabled: process.env.INGESTION_ENABLED !== 'false',
+  },
+  queue: {
+    redisUrl: process.env.QUEUE_REDIS_URL || undefined,
+    prefix: process.env.QUEUE_PREFIX ?? 'excubia',
+  },
+  auth: {
+    principalCacheTtlSec: parseInt(process.env.AUTH_CACHE_TTL_SECONDS ?? '60', 10),
   },
 });
 

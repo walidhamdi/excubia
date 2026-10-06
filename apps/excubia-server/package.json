@@ -20,9 +20,11 @@
     "test:cov": "jest --coverage",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
     "test:e2e": "jest --config ./test/jest-e2e.json",
+    "migrate:check": "jest src/prisma/unmanaged-db-objects.spec.ts",
     "setup": "cp -n .env.example .env || true; npx prisma generate && npx prisma migrate deploy && npx prisma db seed"
   },
   "dependencies": {
+    "@nest-lab/throttler-storage-redis": "^1.2.0",
     "@nestjs/common": "^11.0.1",
     "@nestjs/config": "^4.0.3",
     "@nestjs/core": "^11.0.1",
@@ -33,9 +35,11 @@
     "@nestjs/throttler": "^6.5.0",
     "@nestjs/websockets": "^11.1.17",
     "@prisma/client": "^6.19.2",
+    "@socket.io/redis-adapter": "^8.3.0",
     "bcrypt": "^6.0.0",
     "bullmq": "^5.71.0",
     "helmet": "^8.3.0",
+    "ioredis": "^6.0.0",
     "joi": "^17.13.3",
     "minio": "^8.0.7",
     "mqtt": "^5.15.1",

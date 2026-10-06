@@ -1,6 +1,7 @@
 import { Module, forwardRef } from '@nestjs/common';
 import { MqttGatewayService } from './mqtt-gateway.service';
 import { EventsGateway } from './events.gateway';
+import { MachineUpdateBroadcaster } from './machine-update-broadcaster';
 import { FaultEpisodeRegistry } from './fault-episode-registry';
 import { LivenessService } from './liveness.service';
 import { SensorSnapshotBuilder } from './sensor-snapshot-builder';
@@ -47,7 +48,8 @@ import { MachineStateModule } from '../machine-state/machine-state.module';
     SensorSnapshotBuilder,
     KnowledgeBaseHintProvider,
     JetsonHeartbeatService,
+    MachineUpdateBroadcaster,
   ],
-  exports: [MqttGatewayService, EventsGateway],
+  exports: [MqttGatewayService, EventsGateway, MachineUpdateBroadcaster],
 })
 export class MqttGatewayModule {}

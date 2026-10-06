@@ -155,4 +155,99 @@ describe('MlSidecarClient', () => {
     }) as unknown as typeof fetch;
     await expect(new MlSidecarClient(config()).healthy()).resolves.toBe(false);
   });
+
+  describe('status() — lie ? repond ?', () => {
+    const reply = (status: number, body: unknown) => ({
+      ok: status >= 200 && status < 300,
+      status,
+      json: async () => body,
+    });
+
+    it('not_configured sans URL, sans le moindre appel', async () => {
+      let calls = 0;
+      global.fetch = (async () => {
+        calls += 1;
+      }) as unknown as typeof fetch;
+      const result = await new MlSidecarClient(config({ 'ml.sidecarUrl': '' })).status();
+      expect(result.status).toBe('not_configured');
+      expect(calls).toBe(0);
+    });
+
+    it('unreachable quand /health ne repond pas', async () => {
+      global.fetch = (async () => {
+        throw new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } });
+      }) as unknown as typeof fetch;
+      const result = await new MlSidecarClient(config()).status();
+      expect(result.status).toBe('unreachable');
+      expect(result.error).toBe('ECONNREFUSED');
+    });
+
+    it('model_unavailable sur 503, avec la raison du sidecar', async () => {
+      global.fetch = (async () =>
+        reply(503, {
+          status: 'unavailable',
+          model_loaded: false,
+          model_version: null,
+          error: 'manifest introuvable',
+        })) as unknown as typeof fetch;
+      const result = await new MlSidecarClient(config()).status();
+      expect(result.status).toBe('model_unavailable');
+      expect(result.error).toBe('manifest introuvable');
+    });
+
+    it('not_answering quand /health dit OK mais le score de test echoue', async () => {
+      global.fetch = (async (url: string) =>
+        url.endsWith('/health')
+          ? reply(200, { status: 'ok', model_version: 'v2' })
+          : reply(503, { detail: 'model refused' })) as unknown as typeof fetch;
+      const result = await new MlSidecarClient(config()).status();
+      expect(result.status).toBe('not_answering');
+      expect(result.modelVersion).toBe('v2');
+      expect(result.error).toBe('HTTP 503 — model refused');
+    });
+
+    it('ok quand le score de test revient, avec sa latence', async () => {
+      const urls: string[] = [];
+      global.fetch = (async (url: string) => {
+        urls.push(url);
+        return url.endsWith('/health')
+          ? reply(200, { status: 'ok', model_version: 'v2' })
+          : reply(200, { anomaly_score: 0.4, model_version: 'v2' });
+      }) as unknown as typeof fetch;
+      const result = await new MlSidecarClient(config()).status();
+      expect(result.status).toBe('ok');
+      expect(result.probeLatencyMs).toEqual(expect.any(Number));
+      expect(urls).toEqual(['http://sidecar:8000/health', 'http://sidecar:8000/v1/score']);
+    });
+
+    // La page sonde toutes les 10 s : si ses echecs comptaient, un sidecar
+    // arrete ouvrirait le disjoncteur a sa place — et le fermerait jamais
+    // plus tot. Le disjoncteur appartient au chemin de scoring seul.
+    it('ne touche jamais au disjoncteur', async () => {
+      global.fetch = (async () => {
+        throw new Error('ECONNREFUSED');
+      }) as unknown as typeof fetch;
+      const client = new MlSidecarClient(config());
+      for (let i = 0; i < 10; i += 1) await client.status();
+      expect(client.breaker()).toEqual({
+        open: false,
+        openUntil: null,
+        consecutiveFailures: 0,
+      });
+    });
+  });
+
+  it('breaker() rend le disjoncteur ouvert apres cinq echecs de score', async () => {
+    global.fetch = (async () => {
+      throw new Error('ECONNREFUSED');
+    }) as unknown as typeof fetch;
+    const client = new MlSidecarClient(config());
+    for (let i = 0; i < 5; i += 1) {
+      await expect(client.score(FEATURES)).rejects.toThrow();
+    }
+    const breaker = client.breaker();
+    expect(breaker.open).toBe(true);
+    expect(breaker.consecutiveFailures).toBe(5);
+    expect(Date.parse(breaker.openUntil!)).toBeGreaterThan(Date.now());
+  });
 });

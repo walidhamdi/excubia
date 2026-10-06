@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { ForbiddenException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { resolveCompanyFilter } from '../auth/company-scope';
 import type { AuthUser } from '../auth/auth-user';
@@ -25,9 +25,24 @@ import type { AuthUser } from '../auth/auth-user';
 export class EscalationCoverageService {
   constructor(private readonly prisma: PrismaService) {}
 
+  /**
+   * `resolveCompanyFilter` seul ne suffit PAS ici : il renvoie `{}` pour un
+   * role tenant, en comptant sur TenantPrisma — que ce client brut n'applique
+   * pas. Un CLIENT_ADMIN recevait donc les machines et regles de TOUTES les societes.
+   * Meme regle que `AnalyticsService.rawCompanyId` : un role tenant est borne a
+   * sa propre societe, et sans societe on refuse plutot que de tout montrer.
+   */
+  private companyScope(user: AuthUser, companyId?: string): { companyId?: string } {
+    const filter = resolveCompanyFilter(user, companyId); // 403 si societe etrangere
+    if (user.role === 'SUPER_ADMIN') {
+      return 'companyId' in filter ? { companyId: filter.companyId as string } : {};
+    }
+    if (!user.companyId) throw new ForbiddenException('Compte sans societe rattachee');
+    return { companyId: user.companyId };
+  }
+
   async report(user: AuthUser, companyId?: string) {
-    const filter = resolveCompanyFilter(user, companyId);
-    const scope = 'companyId' in filter ? { companyId: filter.companyId as string } : {};
+    const scope = this.companyScope(user, companyId);
 
     const machines = await this.prisma.machine.findMany({
       where: scope,

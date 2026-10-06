@@ -10,6 +10,7 @@ import { PrismaClient } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
 import request from 'supertest';
 import { LoginAttemptRegistry } from '../src/auth/login-attempt.registry';
+import { systemRoleId } from './role-fixtures';
 
 const URL = process.env.DATABASE_URL_TEST;
 const d = URL ? describe : describe.skip;
@@ -51,13 +52,11 @@ d('Ordres groupés par machine (e2e)', () => {
     const b = await prisma.company.create({ data: { name: 'Usine B', slug: `b-${Date.now()}` } });
     ids.coA = a.id; ids.coB = b.id;
 
-    const roleId = async (slug: string) =>
-      (await prisma.accessRole.findUnique({ where: { slug } }))!.id;
     const mkUser = async (email: string, slug: string, companyId: string | null, legacy: any) =>
       prisma.user.create({
         data: {
           name: email, email, password: await bcrypt.hash(PWD, 12),
-          role: legacy, companyId, roleId: await roleId(slug),
+          role: legacy, companyId, roleId: await systemRoleId(prisma, companyId, slug),
         },
       });
     await mkUser('admin-a@t.local', 'client_admin', a.id, 'CLIENT_ADMIN');
@@ -89,7 +88,7 @@ d('Ordres groupés par machine (e2e)', () => {
   }, 180_000);
 
   afterAll(async () => { await app?.close(); await prisma?.$disconnect(); });
-  beforeEach(() => { app.get(LoginAttemptRegistry).reset(); });
+  beforeEach(async () => { await app.get(LoginAttemptRegistry).reset(); });
 
   const grouped = (token: string, qs = '') =>
     http.get(`/repair-orders/grouped${qs}`).set(auth(token));
@@ -264,6 +263,42 @@ d('Ordres groupés par machine (e2e)', () => {
         tok.superAdmin, `?machineId=${ids.mB}&companyId=${ids.coB}`,
       ).expect(200);
       expect(dansSelection.body).toHaveLength(1);
+    });
+  });
+  // =========================================================================
+  describe('LISTES PLATES — options facultatives', () => {
+    it('sans option : la liste COMPLETE, comme avant', async () => {
+      const res = await flat(tok.adminA).expect(200);
+      expect(res.body).toHaveLength(5); // mA1 (3) + mA2 (2), rien de B
+    });
+
+    it('limit / offset : les plus recents d abord, pages disjointes', async () => {
+      const p1 = (await flat(tok.adminA, '?limit=2').expect(200)).body;
+      const p2 = (await flat(tok.adminA, '?limit=2&offset=2').expect(200)).body;
+      expect(p1).toHaveLength(2);
+      expect(p2).toHaveLength(2);
+      expect(Date.parse(p1[1].createdAt)).toBeGreaterThanOrEqual(Date.parse(p2[0].createdAt));
+      const ids = [...p1, ...p2].map((o: { id: string }) => o.id);
+      expect(new Set(ids).size).toBe(4);
+    });
+
+    it('machineId + errorCode : seulement les ordres de ce defaut sur cette machine', async () => {
+      const [first] = await prisma.repairOrder.findMany({ where: { machineId: ids.mA1 }, take: 1 });
+      await prisma.repairOrder.update({ where: { id: first.id }, data: { errorCode: 'E-TEST' } });
+      const res = await http
+        .get(`/tickets?machineId=${ids.mA1}&errorCode=E-TEST`)
+        .set(auth(tok.adminA))
+        .expect(200);
+      expect(res.body.map((o: { id: string }) => o.id)).toEqual([first.id]);
+    });
+
+    it('/tickets?machineId respecte la societe choisie par un SUPER_ADMIN', async () => {
+      // La machine de B, lue avec A selectionnee : rien.
+      const res = await http
+        .get(`/tickets?machineId=${ids.mB}&companyId=${ids.coA}`)
+        .set(auth(tok.superAdmin))
+        .expect(200);
+      expect(res.body).toHaveLength(0);
     });
   });
 });

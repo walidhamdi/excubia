@@ -1,5 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { TENANT_PRISMA, type TenantPrisma } from '../prisma/tenant-prisma';
+import { IngestTargetCache } from '../cache/ingest-target-cache.service';
+import { MachineUpdateBroadcaster } from '../mqtt-gateway/machine-update-broadcaster';
 
 /**
  * Owns the machine "learning mode" lifecycle (SHADOW → VALIDATION → ACTIVE)
@@ -11,7 +13,12 @@ import { TENANT_PRISMA, type TenantPrisma } from '../prisma/tenant-prisma';
  */
 @Injectable()
 export class MachineLearningService {
-  constructor(@Inject(TENANT_PRISMA) private prisma: TenantPrisma) {}
+  constructor(
+    @Inject(TENANT_PRISMA) private prisma: TenantPrisma,
+    // `learningMode` est lu par l'ingestion pour taire une machine en rodage.
+    private targets: IngestTargetCache,
+    private broadcaster: MachineUpdateBroadcaster,
+  ) {}
 
   async setLearningMode(id: string, mode: 'SHADOW' | 'VALIDATION' | 'ACTIVE', durationDays?: number) {
     const data: any = {
@@ -25,7 +32,10 @@ export class MachineLearningService {
         data.shadowCyclesObserved = 0;
       }
     }
-    return this.prisma.machine.update({ where: { id }, data });
+    const updated = await this.prisma.machine.update({ where: { id }, data });
+    await this.targets.invalidateAll();
+    await this.broadcaster.broadcast(id);
+    return updated;
   }
 
   async getLearningStatus(id: string) {

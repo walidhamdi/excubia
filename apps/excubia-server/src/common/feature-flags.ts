@@ -4,9 +4,18 @@
  */
 
 /**
- * Notifications temps reel (cloche du dashboard). COUPEES par defaut.
+ * Notifications temps reel (cloche du dashboard). ALLUMEES par defaut, mais
+ * pour une seule chose : un ordre de reparation CRITICAL, au FRONT montant
+ * (une fois par ordre, a sa creation) — `escalation:triggered`, voir
+ * `EventsGateway.emitNewTicket`. Le push (Expo) etant reel, l'alerte arrive.
  *
- * Pourquoi : elles etaient devenues du bruit pur. La sonde de decouverte
+ * Pour couper : `NOTIFICATIONS_ENABLED=false` dans l'environnement.
+ *
+ * Les alertes de boitier (`device:detected`, `device:offline`) restent
+ * COUPEES derriere `DEVICE_NOTIFICATIONS_ENABLED` (opt-in, `=true`), pour la
+ * raison ci-dessous : elles n'interrompent personne utilement.
+ *
+ * Historique — pourquoi elles avaient ete coupees : du bruit pur. La sonde de decouverte
  * re-emet `device:offline` a CHAQUE tick de 30 s pour chaque boitier muet —
  * elle ne memorise pas qu'elle l'a deja signale. Avec un parc de six boitiers
  * dont plusieurs a l'arret, le panneau se remplissait de « Jetson hors ligne »
@@ -17,12 +26,9 @@
  * ligne reste visible dans la Flotte et sur la machine — on retire l'alerte,
  * pas l'information.
  *
- * Pour rallumer : `NOTIFICATIONS_ENABLED=true` dans l'environnement. Tout le
- * code est en place, garde par ce drapeau et marque `NOTIF-DISABLED` pour etre
- * retrouvable (`grep -rn "NOTIF-DISABLED" src/`).
- *
- * TODO(notifications) : avant de rallumer tel quel, ne notifier que ce qui
- * merite d'interrompre quelqu'un — un ordre CRITICAL, pas un boitier hors
- * ligne. Et memoriser l'etat cote sonde pour n'emettre qu'au FRONT montant.
+ * Sites gardes marques `NOTIF-DISABLED` (`grep -rn "NOTIF-DISABLED" src/`).
+ * Rallumer `DEVICE_NOTIFICATIONS_ENABLED` rallume aussi ce spam : la sonde ne
+ * memorise toujours pas l'etat hors ligne.
  */
-export const NOTIFICATIONS_ENABLED = process.env.NOTIFICATIONS_ENABLED === 'true';
+export const NOTIFICATIONS_ENABLED = process.env.NOTIFICATIONS_ENABLED !== 'false';
+export const DEVICE_NOTIFICATIONS_ENABLED = process.env.DEVICE_NOTIFICATIONS_ENABLED === 'true';

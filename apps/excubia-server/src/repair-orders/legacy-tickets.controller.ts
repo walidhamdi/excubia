@@ -5,6 +5,7 @@ import type { AuthUser } from '../auth/auth-user';
 import { ValidatedBody } from '../common/validation.pipe';
 import { assignRepairOrderSchema, createRepairOrderSchema, resolveRepairOrderSchema } from '../common/schemas';
 import { RequirePermission } from '../rbac/permissions.guard';
+import { parseListOptions } from './list-options';
 
 /**
  * Backward-compatible alias for the historical /tickets/* surface. Every
@@ -32,10 +33,16 @@ export class LegacyTicketsController {
     @Query('status') status?: string,
     @Query('machineId') machineId?: string,
     @Query('companyId') companyId?: string,
+    @Query('errorCode') errorCode?: string,
+    @Query('limit') limit?: string,
+    @Query('offset') offset?: string,
   ) {
-    if (status) return this.repairOrdersService.findByStatus(status as any, user, companyId);
-    if (machineId) return this.repairOrdersService.findByMachine(machineId);
-    return this.repairOrdersService.findAll(user, companyId);
+    const options = parseListOptions({ errorCode, limit, offset });
+    if (status) return this.repairOrdersService.findByStatus(status as any, user, companyId, options);
+    // `user` / `companyId` transmis ici aussi, comme sur `/repair-orders` :
+    // sans eux, un SUPER_ADMIN lisait une machine hors de la societe choisie.
+    if (machineId) return this.repairOrdersService.findByMachine(machineId, user, companyId, options);
+    return this.repairOrdersService.findAll(user, companyId, options);
   }
 
   @RequirePermission('ticket:read')
@@ -60,6 +67,13 @@ export class LegacyTicketsController {
   @Post(':id/accept')
   accept(@Param('id') id: string, @CurrentUser() user: AuthUser) {
     return this.repairOrdersService.accept(id, user);
+  }
+
+  /** « Je ne peux pas intervenir » : un technicien d'astreinte se retire de l'alerte. */
+  @RequirePermission('ticket:update')
+  @Post(':id/decline')
+  decline(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.repairOrdersService.decline(id, user);
   }
 
   @RequirePermission('ticket:update')

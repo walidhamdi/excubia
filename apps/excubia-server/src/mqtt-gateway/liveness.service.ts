@@ -5,6 +5,8 @@ import { EventsGateway } from './events.gateway';
 import { LivenessRegistry } from '../common/liveness-registry';
 import { MACHINE_REALTIME_VIEW, withJetsonPresence } from '../machines/machine-view';
 import { MachineStateRecorderService } from '../machine-state/machine-state-recorder.service';
+import { ConfigService } from '@nestjs/config';
+import type { AppConfig } from '../config/configuration';
 
 /**
  * LE balayage de vivacite — un seul, pour le boitier ET sa machine.
@@ -36,7 +38,16 @@ export class LivenessService {
     private readonly gateway: EventsGateway,
     private readonly liveness: LivenessRegistry,
     private readonly stateRecorder: MachineStateRecorderService,
-  ) {}
+    config: ConfigService<AppConfig, true>,
+  ) {
+    this.ingests = config.get('ingestion', { infer: true }).enabled;
+  }
+
+  /**
+   * Le registre de vivacite n'est nourri que par l'ingestion. Ailleurs il est
+   * vide, et ce balayage n'aurait rien a dire — on ne le fait pas tourner.
+   */
+  private readonly ingests: boolean;
 
   /**
    * Toutes les 2 s. Avec une cadence appareil de 2 s le seuil vaut 5 s : une
@@ -48,6 +59,7 @@ export class LivenessService {
    */
   @Cron('*/2 * * * * *')
   async sweep() {
+    if (!this.ingests) return;
     for (const { jetsonId, silentForMs } of this.liveness.takeNewlyOffline()) {
       try {
         const jetson = await this.prisma.jetson.findUnique({
@@ -70,6 +82,18 @@ export class LivenessService {
           `[VIVACITE] ${jetson.label ?? jetson.matricule} silencieux depuis ` +
             `${Math.round(silentForMs / 1000)} s (seuil ${Math.round(this.liveness.thresholdFor(jetsonId) / 1000)} s)`,
         );
+
+        // La Flotte bascule le boitier, qu'il surveille une machine ou non.
+        const lastSignal = Math.max(
+          jetson.lastHeartbeatAt?.getTime() ?? 0,
+          jetson.lastSeenAt?.getTime() ?? 0,
+        );
+        this.gateway.emitJetsonPresence(jetson.companyId, {
+          id: jetson.id,
+          matricule: jetson.matricule,
+          online: false,
+          lastSignalAt: lastSignal > 0 ? new Date(lastSignal).toISOString() : null,
+        });
 
         // 2. Sa machine, dans le meme tour.
         const machine = jetson.machine;

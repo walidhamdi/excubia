@@ -3,6 +3,7 @@ import { Cron, CronExpression } from '@nestjs/schedule';
 
 import { PrismaService } from '../prisma/prisma.service';
 import { ValidationRequestsService } from '../validation/validation-requests.service';
+import { QueueService } from '../queue/queue.service';
 
 /**
  * Demande au technicien POURQUOI la machine s'est arrêtée.
@@ -43,9 +44,26 @@ export class StopReasonService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly validation: ValidationRequestsService,
+    private readonly queue: QueueService,
   ) {}
 
+  /**
+   * Question sur les arrets inexpliques, une fois par minute.
+   *
+   * AVEC BullMQ : travail periodique UNIQUE pour tout le cluster — un `@Cron`
+   * tournerait sur chaque replica. SANS : le `@Cron` ci-dessous, gate par
+   * `queue.enabled`, fait le travail sur ce seul processus, comme avant.
+   */
+  async onModuleInit() {
+    await this.queue.schedule('stop-reason-sweep', () => this.sweep(), { every: 60_000 });
+  }
+
   @Cron(CronExpression.EVERY_MINUTE)
+  async onSweepTick() {
+    if (this.queue.enabled) return;
+    await this.sweep();
+  }
+
   async sweep(): Promise<void> {
     try {
       await this.askForUnexplainedStops();

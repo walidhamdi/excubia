@@ -5,6 +5,7 @@ import type { MachineStateCategory, MachineStatus } from '@prisma/client';
 import { LIVENESS_MAX_THRESHOLD_MS, LivenessRegistry } from '../common/liveness-registry';
 import { PlannedStopsService } from '../escalation/planned-stops.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { InvalidationBus } from '../redis/invalidation-bus';
 import { EventsGateway } from '../mqtt-gateway/events.gateway';
 import {
   MachineStateRegistry,
@@ -12,6 +13,8 @@ import {
   type ResolvedState,
   type StateSource,
 } from './machine-state-registry';
+import { ConfigService } from '@nestjs/config';
+import type { AppConfig } from '../config/configuration';
 
 /** Qui a ouvert la période. Une période inexplicable est une période dont on ignore l'auteur. */
 export type SpanOpener =
@@ -33,10 +36,16 @@ export type SpanOpener =
  */
 const WATCHDOG_CRON = '*/15 * * * * *';
 
+/**
+ * Ce que l'enregistreur lit de la machine : sa societe, et rien d'autre.
+ *
+ * `learningMode` et `sleepMode` y figuraient aussi, mis en cache A VIE et
+ * jamais relus nulle part : un piege pour le premier qui s'en serait servi —
+ * ils auraient decrit la machine telle qu'a sa premiere trame. `companyId`,
+ * lui, ne change pas par l'API (la mise a jour generique le retire).
+ */
 interface MachineContext {
   companyId: string;
-  learningMode: string;
-  sleepMode: boolean;
 }
 
 /**
@@ -54,8 +63,16 @@ interface MachineContext {
 export class MachineStateRecorderService implements OnModuleInit {
   private readonly logger = new Logger(MachineStateRecorderService.name);
 
-  /** `companyId` et drapeaux, mis en cache : ils ne changent pas à chaque trame. */
+  /** `companyId` mis en cache : il ne change pas. Vide par `invalidate` a la suppression. */
   private readonly context = new Map<string, MachineContext>();
+
+  /**
+   * Ce processus ingere-t-il ? La reprise au demarrage et le chien de garde
+   * pilotent le registre d'etats EN MEMOIRE, qui n'existe que la ou les trames
+   * arrivent. Sur un autre replica, la reprise fermerait les periodes VIVANTES
+   * que l'ingestion est en train d'ecrire.
+   */
+  private readonly ingests: boolean;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -69,7 +86,11 @@ export class MachineStateRecorderService implements OnModuleInit {
     // pour un seul nouveau.
     @Inject(forwardRef(() => EventsGateway))
     private readonly wsGateway: EventsGateway,
-  ) {}
+    private readonly bus: InvalidationBus,
+    config: ConfigService<AppConfig, true>,
+  ) {
+    this.ingests = config.get('ingestion', { infer: true }).enabled;
+  }
 
   // ══ REPRISE AU DÉMARRAGE — le risque numéro un ═════════════════════════
 
@@ -88,6 +109,15 @@ export class MachineStateRecorderService implements OnModuleInit {
    * et l'API de lecture le rapporte comme tel.
    */
   async onModuleInit(): Promise<void> {
+    // Suppression faite par l'API, eventuellement sur un autre replica.
+    //
+    // Ici et PAS dans le constructeur : ce service a une dependance
+    // `forwardRef`, et Nest execute alors le constructeur sur un objet
+    // TEMPORAIRE dont il recopie ensuite les proprietes. Une fleche creee dans
+    // le constructeur capturerait ce temporaire, pas l'instance servie.
+    this.bus.on('machine-deleted', ({ machineId }) => this.invalidate(machineId as string));
+
+    if (!this.ingests) return;
     const open = await this.prisma.machineStateSpan.findMany({
       where: { endedAt: null },
       select: { id: true, machineId: true, startedAt: true, category: true },
@@ -210,6 +240,7 @@ export class MachineStateRecorderService implements OnModuleInit {
    */
   @Cron(WATCHDOG_CRON)
   async sweep(): Promise<void> {
+    if (!this.ingests) return;
     try {
       const now = Date.now();
       const mute = new Date(now - LIVENESS_MAX_THRESHOLD_MS);
@@ -444,20 +475,20 @@ export class MachineStateRecorderService implements OnModuleInit {
 
     const machine = await this.prisma.machine.findUnique({
       where: { id: machineId },
-      select: { companyId: true, learningMode: true, sleepMode: true },
+      select: { companyId: true },
     });
     if (machine === null) return null;
 
-    const context: MachineContext = {
-      companyId: machine.companyId,
-      learningMode: machine.learningMode,
-      sleepMode: machine.sleepMode,
-    };
+    const context: MachineContext = { companyId: machine.companyId };
     this.context.set(machineId, context);
     return context;
   }
 
-  /** À appeler quand une machine change de société ou est supprimée. */
+  /**
+   * À appeler quand une machine change de société ou est supprimée —
+   * `MachinesService.delete` le diffuse (`machine-deleted`). Sans cela, sa société et sa série
+   * restaient en mémoire pour la vie du processus.
+   */
   invalidate(machineId: string): void {
     this.context.delete(machineId);
     this.registry.forget(machineId);

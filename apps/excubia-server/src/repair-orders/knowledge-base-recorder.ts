@@ -1,5 +1,10 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { TENANT_PRISMA, type TenantPrisma } from '../prisma/tenant-prisma';
+import {
+  cardCandidatesWhere,
+  cardMachineValues,
+  pickCard,
+} from '../knowledge/knowledge-card-key';
 
 /**
  * Records the side-effect write to the KnowledgeBase that occurs when a ticket
@@ -39,10 +44,26 @@ export class KnowledgeBaseRecorder {
      * Le filtre est explicite et non delegue : c'est la seule facon qu'il
      * tienne quel que soit l'appelant.
      */
-    const scope = ticket.machine?.companyId ? { companyId: ticket.machine.companyId } : {};
-    const existing = await this.prisma.knowledgeBase.findFirst({
-      where: { errorCode: ticket.errorCode, ...scope },
-    });
+    //
+    // Et la fiche est celle de CETTE machine (type + marque), ou a defaut la
+    // fiche generique de la societe — plus la premiere portant ce code
+    // (EXCUBIA-46). Meme regle que la lecture : `knowledge-card-key.ts`.
+    const machine = ticket.machine;
+    const existing = machine?.companyId
+      ? pickCard(
+          await this.prisma.knowledgeBase.findMany({
+            where: cardCandidatesWhere(
+              ticket.errorCode,
+              machine.companyId,
+              machine,
+            ),
+            orderBy: { createdAt: 'asc' },
+          }),
+          machine,
+        )
+      : await this.prisma.knowledgeBase.findFirst({
+          where: { errorCode: ticket.errorCode, ...cardMachineValues(machine) },
+        });
 
     if (existing) {
       // Incrémenter juste les occurrences — les solutions sont validées manuellement par l'admin
@@ -52,16 +73,19 @@ export class KnowledgeBaseRecorder {
           occurrences: { increment: 1 },
         },
       });
-      this.logger.log(`[KNOWLEDGE] Fiche #${ticket.errorCode} — ${existing.occurrences + 1} occurrences`);
+      this.logger.log(
+        `[KNOWLEDGE] Fiche #${ticket.errorCode} — ${existing.occurrences + 1} occurrences`,
+      );
     } else {
       // Créer une fiche vide, l'admin la complétera
       await this.prisma.knowledgeBase.create({
         data: {
           errorCode: ticket.errorCode,
           title: ticket.description || `Erreur ${ticket.errorCode}`,
-          machineType: ticket.machine?.type || '',
-          brand: ticket.machine?.brand || '',
-          ...(ticket.machine?.companyId ? { companyId: ticket.machine.companyId } : {}),
+          ...cardMachineValues(machine),
+          ...(ticket.machine?.companyId
+            ? { companyId: ticket.machine.companyId }
+            : {}),
           solutions: [],
           symptoms: [],
           causes: [],
@@ -69,7 +93,9 @@ export class KnowledgeBaseRecorder {
           occurrences: 1,
         },
       });
-      this.logger.log(`[KNOWLEDGE] Nouvelle fiche créée pour #${ticket.errorCode} — à compléter par l'admin`);
+      this.logger.log(
+        `[KNOWLEDGE] Nouvelle fiche créée pour #${ticket.errorCode} — à compléter par l'admin`,
+      );
     }
   }
 }

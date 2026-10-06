@@ -8,6 +8,7 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { PrincipalService } from '../auth/principal.service';
 import { resolveTargetCompany } from '../auth/company-scope';
 import type { AuthUser } from '../auth/auth-user';
 import {
@@ -22,6 +23,7 @@ import {
   legacyEnumFor,
   type DataScope,
 } from './permissions.catalog';
+import { COMPANY_SYSTEM_ROLES, ensureCompanySystemRoles } from './company-roles';
 
 export interface RoleInput {
   name?: string;
@@ -38,7 +40,13 @@ export class RolesService implements OnModuleInit {
 
   // Client BRUT : les roles systeme n'appartiennent a aucune societe, et la
   // resynchronisation au demarrage se fait hors de tout contexte de requete.
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    // Chaque ecriture sur un role ou une attribution invalide le principal en
+    // cache APRES l'ecriture : c'est ce qui garde vrai « effet a la requete
+    // suivante ».
+    private readonly principals: PrincipalService,
+  ) {}
 
   /**
    * Resynchronise les roles systeme depuis le CODE a chaque demarrage.
@@ -46,33 +54,51 @@ export class RolesService implements OnModuleInit {
    * Ils appartiennent au code, pas a la base : une permission ajoutee au
    * catalogue arrive ainsi chez SUPER_ADMIN sans intervention, et une
    * modification faite a la main en base est ecrasee au redemarrage suivant.
-   * C'est ce qui rend vraie la phrase « les roles systeme ne derivent pas ».
+   *
+   * Super Admin est global (ses porteurs n'ont pas de societe). Les autres
+   * roles de base existent EN UN EXEMPLAIRE PAR SOCIETE : chaque societe peut
+   * personnaliser les siens (`customized`) sans toucher aux autres.
    */
   async onModuleInit() {
     assertCatalogueConsistent();
     try {
-      for (const role of SYSTEM_ROLES) {
-        await this.prisma.accessRole.upsert({
-          where: { slug: role.slug },
-          create: {
-            slug: role.slug,
-            name: role.name,
-            description: role.description,
-            companyId: null,
-            isSystem: true,
-            scopeKind: role.scopeKind,
-            permissions: [...role.permissions],
-          },
-          update: {
-            name: role.name,
-            description: role.description,
-            isSystem: true,
-            scopeKind: role.scopeKind,
-            permissions: [...role.permissions],
-          },
+      const def = SYSTEM_ROLES.find((r) => r.slug === SUPER_ADMIN_SLUG)!;
+      const data = {
+        name: def.name,
+        description: def.description,
+        isSystem: true,
+        scopeKind: def.scopeKind,
+        permissions: [...def.permissions],
+        customized: false,
+      };
+      // Pas d'upsert : l'unicite d'une ligne sans societe tient a un index
+      // partiel que Prisma ne sait pas designer.
+      const superAdmin = await this.prisma.accessRole.findFirst({
+        where: { slug: SUPER_ADMIN_SLUG, companyId: null },
+        select: { id: true },
+      });
+      if (superAdmin) {
+        await this.prisma.accessRole.update({ where: { id: superAdmin.id }, data });
+      } else {
+        await this.prisma.accessRole.create({
+          data: { ...data, slug: SUPER_ADMIN_SLUG, companyId: null },
         });
       }
-      this.logger.log(`${SYSTEM_ROLES.length} roles systeme synchronises depuis le catalogue`);
+
+      const companies = await this.prisma.company.findMany({ select: { id: true } });
+      for (const { id } of companies) await ensureCompanySystemRoles(this.prisma, id);
+
+      // Un deploiement qui change le catalogue change les permissions des
+      // roles systeme : les entrees en cache (Redis survit au redemarrage)
+      // decriraient l'ancien catalogue.
+      const system = await this.prisma.accessRole.findMany({
+        where: { isSystem: true },
+        select: { id: true },
+      });
+      await this.principals.invalidateRole(...system.map((r) => r.id));
+      this.logger.log(
+        `Roles systeme synchronises depuis le catalogue (${companies.length} societe(s))`,
+      );
     } catch (err) {
       // La table n'existe pas encore (migration en attente) : le serveur doit
       // demarrer quand meme pour que `/` reponde et que l'exploitant voie le
@@ -96,16 +122,17 @@ export class RolesService implements OnModuleInit {
   }
 
   /**
-   * Roles visibles : les systemes (communs a tous) + les personnalises de la
-   * societe. Un role personnalise d'une autre societe n'apparait jamais.
+   * Roles visibles : ceux de la societe (ses roles de base et ses roles
+   * personnalises). Un role d'une autre societe n'apparait jamais ; Super
+   * Admin (global) n'apparait qu'a un SUPER_ADMIN.
    */
   async findAll(actor: AuthUser, companyId?: string) {
     const scope =
       actor.role === 'SUPER_ADMIN'
         ? companyId
-          ? { OR: [{ isSystem: true }, { companyId }] }
+          ? { OR: [{ companyId: null }, { companyId }] }
           : {}
-        : { OR: [{ isSystem: true }, { companyId: actor.companyId }] };
+        : { companyId: actor.companyId };
 
     const roles = await this.prisma.accessRole.findMany({
       where: scope,
@@ -121,6 +148,7 @@ export class RolesService implements OnModuleInit {
       isSystem: r.isSystem,
       scopeKind: r.scopeKind,
       permissions: r.permissions,
+      customized: r.customized,
       userCount: r._count.users,
     }));
   }
@@ -219,6 +247,10 @@ export class RolesService implements OnModuleInit {
       where: { companyId, name },
     });
     if (exists) throw new ConflictException(`Un role « ${name} » existe deja dans cette societe`);
+    // Un role de base absent (societe non encore resynchronisee) garde son nom.
+    if (COMPANY_SYSTEM_ROLES.some((r) => r.name === name)) {
+      throw new ConflictException(`« ${name} » est le nom d'un role de base`);
+    }
 
     const role = await this.prisma.accessRole.create({
       data: {
@@ -244,16 +276,7 @@ export class RolesService implements OnModuleInit {
 
   async update(id: string, data: RoleInput, actor: AuthUser) {
     const role = await this.load(id);
-
-    // ANTI-LOCKOUT (1) : un role systeme est intouchable. Ses permissions
-    // viennent du code et sont resynchronisees a chaque demarrage — une
-    // modification en base serait de toute facon ecrasee, alors autant la
-    // refuser franchement.
-    if (role.isSystem) {
-      throw new ForbiddenException(
-        'Un role systeme ne peut pas etre modifie. Creez un role personnalise a partir de celui-ci.',
-      );
-    }
+    if (role.isSystem) return this.updateSystemRole(role, data, actor);
     this.assertSameCompany(role.companyId, actor);
 
     const permissions =
@@ -294,16 +317,117 @@ export class RolesService implements OnModuleInit {
     // un « technicien senior » passe en portee societe continuerait d'etre
     // borne a ses machines assignees.
     if (data.scopeKind && data.scopeKind !== role.scopeKind) {
+      const holders = await this.prisma.user.findMany({
+        where: { roleId: id },
+        select: { id: true },
+      });
       await this.prisma.user.updateMany({
         where: { roleId: id },
         data: { role: legacyEnumFor(updated.scopeKind, updated.slug) },
       });
+      // L'enum vit dans l'entree du COMPTE, pas dans celle du role.
+      await this.principals.invalidateUser(...holders.map((u) => u.id));
     }
+    await this.principals.invalidateRole(id);
 
     await this.audit(actor, 'role.update', {
       companyId: role.companyId,
       targetRoleId: id,
       targetRoleName: updated.name,
+      before: { name: role.name, description: role.description, permissions: role.permissions },
+      after: { name: updated.name, description: updated.description, permissions },
+    });
+    return updated;
+  }
+
+  /**
+   * Role de base : seules ses PERMISSIONS (et sa description) changent.
+   *
+   * Chaque societe a sa copie : la modifier ne touche que cette societe, donc
+   * son administrateur (`role:manage`) peut le faire, comme pour un role
+   * personnalise. Nom et portee restent ceux du code : l'enum historique et
+   * l'isolation des donnees en dependent.
+   */
+  private async updateSystemRole(
+    role: Awaited<ReturnType<RolesService['load']>>,
+    data: RoleInput,
+    actor: AuthUser,
+  ) {
+    // ANTI-LOCKOUT (1) : Super Admin detient tout, toujours. Lui retirer un
+    // droit pourrait ne laisser personne capable de le lui rendre.
+    if (role.slug === SUPER_ADMIN_SLUG) {
+      throw new ForbiddenException('Le role Super Admin est verrouille : il detient toutes les permissions.');
+    }
+    this.assertSameCompany(role.companyId, actor);
+    if (
+      (data.name !== undefined && data.name.trim() !== role.name) ||
+      (data.scopeKind !== undefined && data.scopeKind !== role.scopeKind)
+    ) {
+      throw new BadRequestException("Le nom et la portee d'un role systeme ne sont pas modifiables.");
+    }
+
+    const permissions =
+      data.permissions !== undefined ? [...new Set(data.permissions)] : role.permissions;
+    await this.assertMayGrant(actor, permissions, role.companyId);
+    if ((await this.wearsRole(actor.id, role.id)) && !permissions.includes('role:manage')) {
+      throw new ForbiddenException(
+        "Vous ne pouvez pas retirer « Gerer les roles » de votre propre role : vous ne pourriez plus le remettre.",
+      );
+    }
+
+    const updated = await this.prisma.accessRole.update({
+      where: { id: role.id },
+      data: {
+        description: data.description !== undefined ? data.description : role.description,
+        permissions,
+        customized: true,
+      },
+    });
+    await this.principals.invalidateRole(role.id);
+    await this.audit(actor, 'role.update', {
+      companyId: role.companyId,
+      targetRoleId: role.id,
+      targetRoleName: role.name,
+      before: { name: role.name, description: role.description, permissions: role.permissions },
+      after: { name: updated.name, description: updated.description, permissions },
+    });
+    return updated;
+  }
+
+  /**
+   * Remet le role de base d'UNE societe aux permissions et a la description du
+   * code. Les autres societes gardent les leurs.
+   */
+  async resetSystemRole(id: string, actor: AuthUser) {
+    const role = await this.load(id);
+    const def = SYSTEM_ROLES.find((r) => r.slug === role.slug);
+    if (!role.isSystem || !def) {
+      throw new BadRequestException('Seul un role systeme peut etre retabli.');
+    }
+    this.assertSameCompany(role.companyId, actor);
+    if (role.slug === SUPER_ADMIN_SLUG) {
+      throw new ForbiddenException('Le role Super Admin est verrouille.');
+    }
+    // Retablir peut retirer `role:manage` a son propre role (s'il avait ete
+    // ajoute au-dela du code) : meme regle anti-lockout qu'a l'edition.
+    if ((await this.wearsRole(actor.id, id)) && !def.permissions.includes('role:manage')) {
+      throw new ForbiddenException(
+        "Retablir ce role vous retirerait « Gerer les roles » : demandez-le a un autre administrateur.",
+      );
+    }
+    // Retablir peut aussi AJOUTER des permissions (celles du code que la
+    // societe avait retirees) : on n'accorde que ce qu'on possede.
+    await this.assertMayGrant(actor, [...def.permissions], role.companyId);
+    const permissions = [...def.permissions];
+    const updated = await this.prisma.accessRole.update({
+      where: { id },
+      data: { description: def.description, permissions, customized: false },
+    });
+    await this.principals.invalidateRole(id);
+    await this.audit(actor, 'role.reset', {
+      companyId: role.companyId,
+      targetRoleId: id,
+      targetRoleName: role.name,
       before: { name: role.name, description: role.description, permissions: role.permissions },
       after: { name: updated.name, description: updated.description, permissions },
     });
@@ -329,6 +453,7 @@ export class RolesService implements OnModuleInit {
     }
 
     await this.prisma.accessRole.delete({ where: { id } });
+    await this.principals.invalidateRole(id);
     await this.audit(actor, 'role.delete', {
       companyId: role.companyId,
       targetRoleId: id,
@@ -364,7 +489,9 @@ export class RolesService implements OnModuleInit {
     }
 
     const role = await this.load(roleId);
-    if (!role.isSystem && role.companyId !== target.companyId) {
+    // Role de base ou personnalise : il appartient a UNE societe, celle du
+    // compte. (Super Admin, seul role global, est refuse juste en dessous.)
+    if (role.companyId !== target.companyId) {
       throw new ForbiddenException("Ce role appartient a une autre societe");
     }
     if (role.slug === SUPER_ADMIN_SLUG) {
@@ -372,7 +499,7 @@ export class RolesService implements OnModuleInit {
         "Le role Super Admin ne s'attribue pas via l'API : il n'existe que par le seed.",
       );
     }
-    await this.assertMayGrant(actor, role.permissions, role.isSystem ? null : role.companyId);
+    await this.assertMayGrant(actor, role.permissions, role.companyId);
 
     await this.prisma.user.update({
       where: { id: userId },
@@ -384,6 +511,7 @@ export class RolesService implements OnModuleInit {
         role: legacyEnumFor(role.scopeKind, role.slug),
       },
     });
+    await this.principals.invalidateUser(userId);
 
     await this.audit(actor, 'user.role-assign', {
       companyId: target.companyId,

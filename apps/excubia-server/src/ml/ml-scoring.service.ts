@@ -86,6 +86,23 @@ export class MlScoringService implements OnModuleInit {
   /** Lue une fois au demarrage, estampillee sur chaque ligne. */
   private modelVersion: string | null = null;
 
+  /**
+   * Appels au sidecar en cours, et leur plafond.
+   *
+   * Chaque machine ferme une fenetre toutes les 10 s, et rien ne bornait le
+   * nombre d'appels simultanes : cent machines, c'est dix appels par seconde
+   * vers un service Python a un seul worker, qui finit par tous les faire
+   * expirer ensemble. Au plafond, la fenetre prend le chemin FAIL CLOSED
+   * deja defini pour un sidecar injoignable — statistiques ecrites, score
+   * nul — et n'ATTEND PAS : pas de file (BullMQ ou autre), parce qu'une
+   * fenetre scoree en retard porte sur une chaine `delta_lag1` perimee.
+   */
+  private readonly maxInFlight: number;
+  private inFlight = 0;
+  /** Fenetres ecartees au plafond depuis le dernier journal. */
+  private saturatedSinceLog = 0;
+  private lastSaturationLog = 0;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly baselines: MlBaselineService,
@@ -94,6 +111,7 @@ export class MlScoringService implements OnModuleInit {
   ) {
     this.enabled = config.get<boolean>('ml.enabled') ?? false;
     this.mode = config.get<MlScoringMode>('ml.mode') ?? 'shadow';
+    this.maxInFlight = config.get<number>('ml.maxConcurrent') ?? 8;
   }
 
   async onModuleInit(): Promise<void> {
@@ -203,7 +221,7 @@ export class MlScoringService implements OnModuleInit {
     const operatingMode = this.mode === 'active' ? 'ACTIVE' : 'SHADOW';
 
     try {
-      const scored = await this.sidecar.score(features);
+      const scored = await this.scoreBounded(features);
       await this.persist(
         machine,
         window,
@@ -260,6 +278,38 @@ export class MlScoringService implements OnModuleInit {
       );
       return null;
     }
+  }
+
+  /**
+   * `sidecar.score`, dans la limite de `maxInFlight` appels simultanes.
+   * Au-dela, LEVE — et l'appelant prend son chemin FAIL CLOSED.
+   */
+  private async scoreBounded(
+    features: Parameters<MlSidecarClient['score']>[0],
+  ): ReturnType<MlSidecarClient['score']> {
+    if (this.inFlight >= this.maxInFlight) {
+      this.noteSaturation();
+      throw new Error('sidecar sature');
+    }
+    this.inFlight++;
+    try {
+      return await this.sidecar.score(features);
+    } finally {
+      this.inFlight--;
+    }
+  }
+
+  /** Un journal par minute au plus, avec le compte : lisible sous charge. */
+  private noteSaturation() {
+    this.saturatedSinceLog++;
+    const now = Date.now();
+    if (now - this.lastSaturationLog < 60_000) return;
+    this.logger.warn(
+      `sidecar sature (${this.maxInFlight} appels en cours) — ` +
+        `${this.saturatedSinceLog} fenetre(s) enregistree(s) sans score depuis le dernier releve`,
+    );
+    this.saturatedSinceLog = 0;
+    this.lastSaturationLog = now;
   }
 
   /**

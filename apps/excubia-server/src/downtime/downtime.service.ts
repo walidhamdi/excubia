@@ -5,6 +5,11 @@ import type { AuthUser } from '../auth/auth-user';
 import { companyIdScope } from '../auth/company-read-scope';
 import { resolveCompanyFilter } from '../auth/company-scope';
 import { TENANT_PRISMA, type TenantPrisma } from '../prisma/tenant-prisma';
+import { CacheService } from '../cache/cache.service';
+import { bucketTime, cacheKey, readScopeKey } from '../cache/cache-key';
+
+/** Agregat de tableau de bord : 30 s de fraicheur, aucune invalidation. */
+const SUMMARY_TTL_SEC = 30;
 
 export interface DowntimeQuery {
   from: Date;
@@ -36,7 +41,10 @@ export class DowntimeService {
   // pour eux — il SUPPOSE que l'extension a deja filtre, ce qui n'etait pas le
   // cas ici. `MachineStateSpan` est bien declare dans `SCOPED_MODELS` ; il
   // manquait seulement le client qui applique la regle.
-  constructor(@Inject(TENANT_PRISMA) private readonly prisma: TenantPrisma) {}
+  constructor(
+    @Inject(TENANT_PRISMA) private readonly prisma: TenantPrisma,
+    private readonly cache: CacheService,
+  ) {}
 
   /**
    * La societe a injecter dans le SQL BRUT.
@@ -93,6 +101,18 @@ export class DowntimeService {
    * qu'elle redémarre — le total le plus rassurant possible, au pire moment.
    */
   async summary(query: DowntimeQuery, user?: AuthUser) {
+    return this.cache.wrap(
+      cacheKey('downtime:summary', readScopeKey(user, query.companyId), {
+        from: bucketTime(query.from, SUMMARY_TTL_SEC),
+        to: bucketTime(query.to, SUMMARY_TTL_SEC),
+        machineId: query.machineId,
+      }),
+      SUMMARY_TTL_SEC,
+      () => this.loadSummary(query, user),
+    );
+  }
+
+  private async loadSummary(query: DowntimeQuery, user?: AuthUser) {
     // `$queryRaw` CONTOURNE l'extension de cloisonnement tenant. Le `companyId`
     // doit donc être injecté ici, explicitement. C'est la seule protection.
     const companyId = this.rawCompanyId(user, query.companyId);

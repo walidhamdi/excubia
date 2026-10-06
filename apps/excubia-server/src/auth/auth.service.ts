@@ -11,6 +11,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { TokenService, type IssuedSession } from './token.service';
 import { AuthAuditService, type RequestContext } from './auth-audit.service';
 import { LoginAttemptRegistry } from './login-attempt.registry';
+import { PrincipalService } from './principal.service';
 import {
   BCRYPT_COST,
   assertPasswordPolicy,
@@ -34,6 +35,7 @@ export class AuthService {
     private tokens: TokenService,
     private audit: AuthAuditService,
     private attempts: LoginAttemptRegistry,
+    private principals: PrincipalService,
   ) {}
 
   async login(email: string, password: string, ctx: RequestContext = {}) {
@@ -46,7 +48,7 @@ export class AuthService {
     // Le verrou est consulte AVANT le bcrypt : un compte verrouille ne doit
     // pas couter un hachage, sinon le verrou devient lui-meme le levier de
     // deni de service qu'il est cense empecher.
-    const lock = this.attempts.check(email, ctx.ip);
+    const lock = await this.attempts.check(email, ctx.ip);
     if (lock.locked) {
       await this.audit.record({
         event: 'login.locked',
@@ -72,7 +74,7 @@ export class AuthService {
     // le message uniforme protege.
     if (!user) {
       await bcrypt.compare(password, DUMMY_HASH);
-      this.attempts.fail(email, ctx.ip);
+      await this.attempts.fail(email, ctx.ip);
       await this.audit.record({ event: 'login.failure', email, detail: 'compte inconnu', ctx });
       throw refuse();
     }
@@ -87,7 +89,7 @@ export class AuthService {
         `Compte ${user.email} : mot de passe non hache en base — connexion refusee. ` +
           `Reinitialisez-le via PUT /users/:id.`,
       );
-      this.attempts.fail(email, ctx.ip);
+      await this.attempts.fail(email, ctx.ip);
       await this.audit.record({
         event: 'login.failure',
         email,
@@ -100,7 +102,7 @@ export class AuthService {
     }
 
     if (!(await bcrypt.compare(password, user.password))) {
-      this.attempts.fail(email, ctx.ip);
+      await this.attempts.fail(email, ctx.ip);
       await this.audit.record({
         event: 'login.failure',
         email,
@@ -124,6 +126,18 @@ export class AuthService {
       throw new UnauthorizedException('Compte desactive');
     }
 
+    if (user.companyId && !(await this.principals.isCompanyActive(user.companyId))) {
+      await this.audit.record({
+        event: 'login.failure',
+        email,
+        userId: user.id,
+        companyId: user.companyId,
+        detail: 'societe desactivee',
+        ctx,
+      });
+      throw new UnauthorizedException('Societe desactivee');
+    }
+
     // Remontee de cout transparente : le mot de passe vient d'etre prouve, on
     // dispose donc du clair juste le temps de le rehacher au cout courant. Les
     // comptes crees avant le passage a 12 se mettent a niveau tout seuls, sans
@@ -139,7 +153,7 @@ export class AuthService {
       }
     }
 
-    this.attempts.succeed(email);
+    await this.attempts.succeed(email);
     const session = await this.tokens.issueSession(
       { id: user.id, email: user.email, role: user.role, companyId: user.companyId },
       ctx,

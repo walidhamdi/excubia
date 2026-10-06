@@ -9,6 +9,8 @@ import {
 import type { AuthUser } from '../auth/auth-user';
 import { BCRYPT_COST, assertPasswordPolicy } from '../auth/password.policy';
 import { TokenService } from '../auth/token.service';
+import { findCompanySystemRole } from '../rbac/company-roles';
+import { PrincipalService } from '../auth/principal.service';
 
 /** Never exposed by the API, and never settable through it. */
 const PUBLIC_FIELDS = {
@@ -34,6 +36,7 @@ export class UsersService {
   constructor(
     @Inject(TENANT_PRISMA) private prisma: TenantPrisma,
     private tokens: TokenService,
+    private principals: PrincipalService,
   ) {}
 
   /**
@@ -139,10 +142,8 @@ export class UsersService {
    * ce controle-ci verifie les PERMISSIONS effectives, qui sont ce qui compte.
    */
   private async resolveRoleId(role: Role, companyId: string, actor: AuthUser): Promise<string | undefined> {
-    const target = await this.prisma.accessRole.findUnique({
-      where: { slug: role.toLowerCase() },
-      select: { id: true, permissions: true },
-    });
+    // Le role de base de LA societe du compte : chaque societe a sa copie.
+    const target = await findCompanySystemRole(this.prisma, companyId, role.toLowerCase());
     if (!target) return undefined;
     const me = await this.prisma.user.findUnique({
       where: { id: actor.id },
@@ -161,13 +162,19 @@ export class UsersService {
   async update(id: string, data: any, actor: AuthUser) {
     // 404 (not 403) for another company's id: the scoped read finds nothing,
     // so the row is indistinguishable from one that does not exist.
-    await this.findOne(id);
+    const current = await this.findOne(id);
     this.assertMayGrant(actor, data?.role);
 
     // companyId is stripped: moving a user between tenants is not an edit, and
     // allowing it here would let a CLIENT_ADMIN push an account into another
     // company (or pull one out of it).
-    const { companyId: _ignored, ...next } = { ...data };
+    const { companyId: _ignored, roleId: _roleId, ...next } = { ...data };
+    // L'enum change : le role RBAC suit (celui de la societe du compte), sinon
+    // l'enum et les permissions decriraient deux roles differents.
+    if (data?.role && data.role !== current.role && current.companyId) {
+      const roleId = await this.resolveRoleId(data.role, current.companyId, actor);
+      if (roleId) next.roleId = roleId;
+    }
     if (typeof next.password === 'string' && next.password.length > 0) {
       assertPasswordPolicy(next.password);
       next.password = await bcrypt.hash(next.password, BCRYPT_COST);
@@ -179,12 +186,18 @@ export class UsersService {
     } else {
       delete next.password;
     }
-    return this.prisma.user.update({ where: { id }, data: next, select: PUBLIC_FIELDS });
+    const updated = await this.prisma.user.update({ where: { id }, data: next, select: PUBLIC_FIELDS });
+    // Role ou activation peuvent avoir change : la requete suivante du compte
+    // doit le voir, pas une copie en cache.
+    await this.principals.invalidateUser(id);
+    return updated;
   }
 
   async delete(id: string, actor: AuthUser) {
     if (id === actor.id) throw new BadRequestException('Impossible de supprimer son propre compte');
     await this.findOne(id);
-    return this.prisma.user.delete({ where: { id }, select: PUBLIC_FIELDS });
+    const deleted = await this.prisma.user.delete({ where: { id }, select: PUBLIC_FIELDS });
+    await this.principals.invalidateUser(id);
+    return deleted;
   }
 }

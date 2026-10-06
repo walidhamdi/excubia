@@ -8,7 +8,9 @@
  *   - upserts the default Company (slug `default`) — the migration created it
  *     with a placeholder name because SQL cannot read the environment, so the
  *     seed reconciles that name from DEFAULT_COMPANY_NAME;
- *   - attaches the legacy admin + walid-01 to that company and to a real Zone.
+ *   - attaches the legacy admin + walid-01 to that company and to a real Zone;
+ *   - attaches every seeded account to its system AccessRole (`roleId`) —
+ *     without it an account logs in but holds no permission at all.
  *
  * Doubles as the SUPER_ADMIN update script: set SUPER_ADMIN_PASSWORD and
  * re-run the seed to reset that account's password in place.
@@ -25,6 +27,10 @@
  */
 import { PrismaClient } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
+import {
+  ensureCompanySystemRoles,
+  findCompanySystemRole,
+} from '../src/rbac/company-roles';
 
 const prisma = new PrismaClient();
 const BCRYPT_COST = 10;
@@ -57,6 +63,45 @@ const TECHNICIAN_PASSWORD = process.env.SEED_TECHNICIAN_PASSWORD || 'tech1234';
 // Slug hard-coded so it matches the row the RBAC migration inserts.
 const DEFAULT_COMPANY_SLUG = 'default';
 
+// ---- Role RBAC des comptes seedes ------------------------------------------
+// `User.role` (l'enum) ne decide plus d'aucune autorisation : ce sont les
+// permissions du role pointe par `roleId`. La migration 20260804140000_rbac_roles
+// a rattache les comptes QUI EXISTAIENT ALORS, et ce seed n'a jamais pose
+// `roleId` : tout compte qu'il creait ensuite se connectait sans aucune
+// permission. Mesure le 2026-09-22 : tech@excubia.local recevait l'escalade,
+// puis prenait un 403 `ticket:update` sur « accepter ». Sur une base neuve
+// (migrations PUIS seed), les trois comptes seedes etaient dans ce cas.
+//
+// Meme regle que la migration et que `UsersService.resolveRoleId` : le role
+// de base DE LA SOCIETE du compte (global pour Super Admin) dont le slug est
+// l'enum en minuscules. Pose SEULEMENT si `roleId` est vide — un role change par un operateur survit au reseed, comme son mot
+// de passe.
+async function ensureSystemRole(
+  user: {
+    id: string;
+    email: string;
+    role: string;
+    roleId: string | null;
+  },
+  companyId: string | null,
+): Promise<void> {
+  if (user.roleId) return;
+  const slug = user.role.toLowerCase();
+  const role = await findCompanySystemRole(prisma, companyId, slug);
+  // Echouer plutot que laisser un compte qui se connecte et ne peut rien faire :
+  // c'est exactement la panne silencieuse que cette fonction corrige.
+  if (!role) {
+    throw new Error(
+      `role systeme « ${slug} » introuvable pour ${user.email} — ` +
+        'migrations non appliquees ? (npx prisma migrate deploy)',
+    );
+  }
+  await prisma.user.update({
+    where: { id: user.id },
+    data: { roleId: role.id },
+  });
+}
+
 async function main() {
   // ---- Tenant racine ------------------------------------------------------
   const company = await prisma.company.upsert({
@@ -64,6 +109,8 @@ async function main() {
     update: { name: DEFAULT_COMPANY_NAME },
     create: { name: DEFAULT_COMPANY_NAME, slug: DEFAULT_COMPANY_SLUG },
   });
+  // Chaque societe a SES roles de base (le serveur fait de meme au demarrage).
+  await ensureCompanySystemRoles(prisma, company.id);
 
   // ---- SUPER_ADMIN (plateforme, hors societe) -----------------------------
   // The password is always (re)written: that is what makes this script usable
@@ -72,7 +119,7 @@ async function main() {
     SUPER_ADMIN_PASSWORD,
     BCRYPT_COST,
   );
-  await prisma.user.upsert({
+  const superAdmin = await prisma.user.upsert({
     where: { email: SUPER_ADMIN_EMAIL },
     update: {
       password: superAdminPassword,
@@ -88,6 +135,7 @@ async function main() {
       companyId: null,
     },
   });
+  await ensureSystemRole(superAdmin, null);
 
   // ---- CLIENT_ADMIN historique -------------------------------------------
   // `update` stays empty so an operator-changed password survives re-seeding;
@@ -111,6 +159,7 @@ async function main() {
       data: { companyId: company.id },
     });
   }
+  await ensureSystemRole(admin, company.id);
 
   // ---- Zone + machine de demo --------------------------------------------
   const zone = await prisma.zone.upsert({
@@ -211,6 +260,7 @@ async function main() {
       companyId: company.id,
     },
   });
+  await ensureSystemRole(technician, company.id);
 
   await prisma.machineTechnician.upsert({
     where: { machineId_userId: { machineId: WALID_ID, userId: technician.id } },

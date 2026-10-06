@@ -3,6 +3,9 @@ import { TENANT_PRISMA, type TenantPrisma } from '../prisma/tenant-prisma';
 import { viaMachineScope } from '../auth/company-read-scope';
 import type { AuthUser } from '../auth/auth-user';
 
+/** Plafond des lignes brutes de `getStats`, le meme que `GET /events`. */
+const MAX_STATS_EVENTS = 500;
+
 @Injectable()
 export class EventsService {
   constructor(@Inject(TENANT_PRISMA) private prisma: TenantPrisma) {}
@@ -78,25 +81,55 @@ export class EventsService {
     });
   }
 
-  async getStats(machineId: string, sensorType: string, hours: number = 24) {
+  /**
+   * Compte des releves d'un capteur sur une fenetre, par etat.
+   *
+   * L'agregat est fait EN BASE (`groupBy`). Avant, toutes les lignes de la
+   * fenetre remontaient avec leur JSON — ~43 000 pour 24 h a une trame toutes
+   * les 2 s — pour etre comptees en JavaScript.
+   *
+   * `events` (les lignes brutes) n'est plus rendu que sur demande
+   * (`includeEvents`), et borne comme `GET /events` : aucun client du depot ne
+   * le lisait, et c'etait tout le poids de la reponse.
+   */
+  async getStats(
+    machineId: string,
+    sensorType: string,
+    hours: number = 24,
+    includeEvents = false,
+  ) {
     const since = new Date(Date.now() - hours * 60 * 60 * 1000);
-    const events = await this.prisma.event.findMany({
-      where: {
-        machineId,
-        sensorType: sensorType as any,
-        createdAt: { gte: since },
-      },
-      orderBy: { createdAt: 'asc' },
-    });
+    const where = {
+      machineId,
+      sensorType: sensorType as any,
+      createdAt: { gte: since },
+    };
+
+    const [byState, events] = await Promise.all([
+      this.prisma.event.groupBy({ by: ['state'], where, _count: { _all: true } }),
+      includeEvents
+        ? this.prisma.event.findMany({
+            where,
+            // Les PLUS RECENTS quand la fenetre deborde, rendus du plus
+            // ancien au plus recent comme avant.
+            orderBy: { createdAt: 'desc' },
+            take: MAX_STATS_EVENTS,
+          }).then((rows) => rows.reverse())
+        : Promise.resolve(undefined),
+    ]);
+
+    const states: Record<string, number> = {};
+    let total = 0;
+    for (const row of byState) {
+      states[row.state] = row._count._all;
+      total += row._count._all;
+    }
 
     return {
-      total: events.length,
+      total,
       period: `${hours}h`,
-      states: events.reduce((acc: any, e) => {
-        acc[e.state] = (acc[e.state] || 0) + 1;
-        return acc;
-      }, {}),
-      events,
+      states,
+      ...(events ? { events } : {}),
     };
   }
 }

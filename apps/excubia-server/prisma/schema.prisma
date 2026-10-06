@@ -95,6 +95,11 @@ enum SensorType {
   /// de panne — sans toucher a un index vivant, et sans affaiblir la garantie
   /// d'unicite qui protege les etiquettes FAULT_REAL.
   MACHINE_STATE
+
+  /// Capteur de courant fige (regle physique `isStuckCurrent`, EXCUBIA-25).
+  /// Cle d'episode propre : partager `CURRENT` ferait que la trame suivante,
+  /// classee RUNNING, clorait l'episode.
+  CURRENT_STUCK
 }
 
 enum FeedbackType {
@@ -146,7 +151,7 @@ model Company {
   id                 String              @id @default(uuid())
   name               String
   slug               String              @unique // futur ACL MQTT : excubia/{slug}/…
-  enrollmentToken    String              @default(uuid()) // exige par POST /machines/register
+  enrollmentToken    String              @default(uuid()) // optionnel a l'enrolement (x-company-token) : rattache le boitier a la societe
   isActive           Boolean             @default(true)
   createdAt          DateTime            @default(now())
   updatedAt          DateTime            @updatedAt
@@ -156,7 +161,6 @@ model Company {
   jetsons            Jetson[]
   escalationRules    EscalationRule[]
   jetsonAssignments  JetsonAssignment[]
-  downtimeThresholds DowntimeThreshold[]
   knowledgeBases     KnowledgeBase[]
   settings           Setting[]
   roles              AccessRole[]
@@ -224,6 +228,9 @@ model User {
 
   /// Escalade : les niveaux ou cette personne figure comme destinataire.
   escalationLevels EscalationLevelUser[]
+  escalationAcks   RepairOrder[]         @relation("EscalationAcks")
+  escalationEvents EscalationEvent[]
+  pushTokens       PushToken[]
   /// Ordres qu'elle a pris en charge, et ceux qu'elle a reellement repares.
   acceptedOrders   RepairOrder[]         @relation("AcceptedOrders")
   resolvedOrders   RepairOrder[]         @relation("ResolvedOrders")
@@ -386,9 +393,34 @@ model RepairOrder {
   event             Event?                   @relation(fields: [eventId], references: [id])
   assignedTo        User?                    @relation("AssignedTickets", fields: [userId], references: [id])
   escalations       EscalationNotification[]
+  escalationEvents  EscalationEvent[]
   reinforcements    ReinforcementRequest[]
-  downtimeAlerts    DowntimeAlert[]
   validationRequest ValidationRequest?
+
+  /// ---- Etat d'escalade -----------------------------------------------------
+  ///
+  /// L'echelle est SEQUENTIELLE : un niveau courant, une tentative courante,
+  /// et l'echeance de la prochaine etape. Avant, le cron recalculait tout
+  /// depuis `createdAt` et declenchait chaque niveau « en retard » — plusieurs
+  /// a la fois apres une coupure, aucun rappel, aucune trace du niveau atteint.
+  ///
+  /// `escalationLevel` est le RANG DANS L'ECHELLE ORDONNEE (1 = premier
+  /// niveau), pas le champ `level` d'un niveau — deux niveaux au meme rang
+  /// existent dans les donnees heritees.
+  escalationLevel       Int?
+  escalationAttempt     Int       @default(0)
+  escalationNextAt      DateTime?
+  /// Debut de la pause en cours (arret planifie, veille). L'horloge est gelee :
+  /// a la reprise, `escalationNextAt` est decale de la duree de la pause.
+  escalationPausedAt    DateTime?
+  /// « Je m'en occupe » d'un controleur / directeur : l'echelle cesse de monter.
+  escalationAckById     String?
+  escalationAckBy       User?     @relation("EscalationAcks", fields: [escalationAckById], references: [id], onDelete: SetNull)
+  escalationAckAt       DateTime?
+  /// Dernier niveau epuise sans reponse : plus personne a prevenir.
+  escalationExhaustedAt DateTime?
+
+  @@index([status, escalationNextAt])
 }
 
 /// Regle d'escalade — SCOPEE SOCIETE.
@@ -428,16 +460,23 @@ model EscalationRule {
 }
 
 model EscalationLevel {
-  id            String                   @id @default(uuid())
-  ruleId        String
-  name          String
-  level         Int
-  delayMinutes  Int
-  channels      String[]
-  createdAt     DateTime                 @default(now())
-  rule          EscalationRule           @relation(fields: [ruleId], references: [id])
-  users         EscalationLevelUser[]
-  notifications EscalationNotification[]
+  id             String                   @id @default(uuid())
+  ruleId         String
+  name           String
+  level          Int
+  /// Attente d'une reponse APRES CHAQUE ALERTE de ce niveau, en minutes.
+  /// Relatif a l'alerte — plus cumule depuis l'ouverture de l'ordre.
+  delayMinutes   Int
+  /// Nombre d'alertes de ce niveau avant de passer au suivant.
+  maxAttempts    Int                      @default(1)
+  /// Chaque alerte de ce niveau relance aussi les niveaux inferieurs
+  /// (« toujours sans reponse »).
+  remindPrevious Boolean                  @default(true)
+  channels       String[]
+  createdAt      DateTime                 @default(now())
+  rule           EscalationRule           @relation(fields: [ruleId], references: [id])
+  users          EscalationLevelUser[]
+  notifications  EscalationNotification[]
 }
 
 /// Un destinataire d'un niveau d'escalade.
@@ -471,37 +510,48 @@ model EscalationNotification {
   sentAt      DateTime        @default(now())
   respondedAt DateTime?
   responded   Boolean         @default(false)
+  /// Numero de l'alerte de ce niveau (1..maxAttempts).
+  attempt     Int             @default(1)
+  /// ALERT : le niveau courant. REMINDER : rappel a un niveau inferieur.
+  /// RELAUNCH : relance des techniciens demandee par un controleur.
+  kind        String          @default("ALERT")
   ticket      RepairOrder     @relation(fields: [ticketId], references: [id])
   level       EscalationLevel @relation(fields: [levelId], references: [id])
   user        User            @relation(fields: [userId], references: [id])
+
+  @@index([ticketId, userId])
 }
 
-model DowntimeAlert {
-  id          String      @id @default(uuid())
-  ticketId    String
-  minutesDown Int
-  notifiedTo  String[]
-  message     String
-  isPlanned   Boolean     @default(false)
-  createdAt   DateTime    @default(now())
-  ticket      RepairOrder @relation(fields: [ticketId], references: [id])
+/// Ce qui arrive a l'escalade d'un ordre et n'est pas un envoi : refus d'un
+/// technicien, « je m'en occupe », pause, reprise, echelle epuisee.
+/// Avec `EscalationNotification`, c'est l'historique complet de l'alerte.
+model EscalationEvent {
+  id        String      @id @default(uuid())
+  ticketId  String
+  ticket    RepairOrder @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  userId    String?
+  user      User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
+  /// DECLINED | ACKNOWLEDGED | RELAUNCHED | PAUSED | RESUMED | EXHAUSTED
+  type      String
+  level     Int?
+  createdAt DateTime    @default(now())
+
+  @@index([ticketId, createdAt])
 }
 
-/// Seuil d'alerte d'arret — SCOPE SOCIETE. Chaque usine fixe ses propres
-/// tolerances : un seuil de 15 min sur une ligne critique n'a aucun sens sur
-/// une autre.
-model DowntimeThreshold {
-  id          String               @id @default(uuid())
-  companyId   String
-  company     Company              @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  minutes     Int
-  notifyRoles Role[]
-  notifyUsers String[]
-  channels    String[]
-  machineType String?
-  priority    RepairOrderPriority?
-  isActive    Boolean              @default(true)
-  createdAt   DateTime             @default(now())
+/// Jeton push Expo d'un appareil. Un compte peut en avoir plusieurs
+/// (telephone + tablette) ; un jeton n'appartient qu'a un compte a la fois —
+/// le dernier qui s'y connecte.
+model PushToken {
+  id         String   @id @default(uuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  token      String   @unique
+  platform   String
+  createdAt  DateTime @default(now())
+  lastSeenAt DateTime @default(now())
+
+  @@index([userId])
 }
 
 model ReinforcementRequest {
@@ -812,19 +862,25 @@ enum DataScope {
 /// table pourra alors prendre le nom `Role` si on le souhaite.
 model AccessRole {
   id          String    @id @default(uuid())
-  /// Cle stable des roles systeme (super_admin, client_admin, …). Un uuid pour
-  /// les roles personnalises.
-  slug        String    @unique
+  /// Cle stable des roles systeme (super_admin, client_admin, …), la meme dans
+  /// chaque societe. Unique PAR societe ; pour les lignes sans societe
+  /// (super_admin), un index partiel hors schema (AccessRole_global_slug_key).
+  slug        String
   name        String
   description String?
   companyId   String?
   company     Company?  @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  /// Un role systeme est resynchronise depuis le code a chaque demarrage : ni
-  /// son nom ni ses permissions ne peuvent deriver.
+  /// Role de base : chaque societe a SA copie (companyId = la societe), seul
+  /// super_admin est global. Resynchronise depuis le code a chaque demarrage :
+  /// son nom ne derive jamais ; ses permissions non plus, sauf `customized`.
   isSystem    Boolean   @default(false)
   scopeKind   DataScope @default(COMPANY)
   /// Cles du catalogue. Toute cle absente du catalogue est refusee a l'ecriture.
   permissions String[]
+  /// Role de base dont la societe a modifie les permissions : la
+  /// resynchronisation au demarrage ne les ecrase plus (nom, description et
+  /// portee restent ceux du code). Remis a false par « Retablir ».
+  customized  Boolean   @default(false)
 
   users     User[]
   createdAt DateTime @default(now())
@@ -833,6 +889,7 @@ model AccessRole {
   /// Nom unique DANS une societe. Deux usines peuvent chacune avoir leur
   /// « Chef d'atelier » sans se marcher dessus.
   @@unique([companyId, name])
+  @@unique([companyId, slug])
   @@index([companyId])
 }
 

@@ -61,7 +61,12 @@ describe('EventsGateway', () => {
     to = jest.fn(() => ({ emit }));
 
     const config = { get: () => JWT_CONFIG } as unknown as ConfigService<any, true>;
-    gateway = new EventsGateway(jwt, prisma as any, config);
+    // Le principal passe par PrincipalService ; on le branche sur le faux
+    // Prisma pour garder les attentes de ce fichier inchangees.
+    const principals = { load: (id: string) => prisma.user.findUnique({ where: { id } }) ,
+      isCompanyActive: () => Promise.resolve(true),
+    };
+    gateway = new EventsGateway(jwt, principals as any, config);
     gateway.server = { to, sockets: { sockets: new Map() } } as any;
   });
 

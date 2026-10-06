@@ -5,6 +5,7 @@ import type { AuthUser } from '../auth/auth-user';
 import { ValidatedBody } from '../common/validation.pipe';
 import { assignRepairOrderSchema, createRepairOrderSchema, resolveRepairOrderSchema } from '../common/schemas';
 import { RequirePermission } from '../rbac/permissions.guard';
+import { parseListOptions } from './list-options';
 
 
 @Controller('repair-orders')
@@ -23,13 +24,17 @@ export class RepairOrdersController {
     @Query('status') status?: string,
     @Query('machineId') machineId?: string,
     @Query('companyId') companyId?: string,
+    @Query('errorCode') errorCode?: string,
+    @Query('limit') limit?: string,
+    @Query('offset') offset?: string,
   ) {
-    if (status) return this.repairOrdersService.findByStatus(status as any, user, companyId);
+    const options = parseListOptions({ errorCode, limit, offset });
+    if (status) return this.repairOrdersService.findByStatus(status as any, user, companyId, options);
     // `user` / `companyId` sont desormais transmis : sans eux, un SUPER_ADMIN
     // pouvait deplier une machine hors de la societe selectionnee (le chemin
     // `machineId` ne reposait que sur TenantPrisma, qui ne le borne pas).
-    if (machineId) return this.repairOrdersService.findByMachine(machineId, user, companyId);
-    return this.repairOrdersService.findAll(user, companyId);
+    if (machineId) return this.repairOrdersService.findByMachine(machineId, user, companyId, options);
+    return this.repairOrdersService.findAll(user, companyId, options);
   }
 
   /**
@@ -98,6 +103,13 @@ export class RepairOrdersController {
   @Post(':id/accept')
   accept(@Param('id') id: string, @CurrentUser() user: AuthUser) {
     return this.repairOrdersService.accept(id, user);
+  }
+
+  /** « Je ne peux pas intervenir » : un technicien d'astreinte se retire de l'alerte. */
+  @RequirePermission('ticket:update')
+  @Post(':id/decline')
+  decline(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.repairOrdersService.decline(id, user);
   }
 
   @RequirePermission('ticket:update')

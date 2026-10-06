@@ -2,6 +2,8 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service';
 import { EventsGateway } from '../mqtt-gateway/events.gateway';
+import { IngestTargetCache } from '../cache/ingest-target-cache.service';
+import { QueueService } from '../queue/queue.service';
 
 @Injectable()
 export class WakeService {
@@ -12,6 +14,8 @@ export class WakeService {
   constructor(
     private prisma: PrismaService,
     private gateway: EventsGateway,
+    private targets: IngestTargetCache,
+    private readonly queue: QueueService,
   ) {
     if (!this.cronEnabled) {
       this.logger.warn('⚠️  WakeService cron is DISABLED. Set WAKE_CRON_ENABLED=true in .env to activate.');
@@ -20,11 +24,34 @@ export class WakeService {
     }
   }
 
+  /**
+   * Les deux balayages du sommeil, chacun une fois par minute.
+   *
+   * AVEC BullMQ : travail periodique UNIQUE pour tout le cluster — un `@Cron`
+   * tournerait sur chaque replica. SANS : le `@Cron` ci-dessous, gate par
+   * `queue.enabled`, fait le travail sur ce seul processus, comme avant.
+   */
+  async onModuleInit() {
+    await this.queue.schedule('wake-expired-sleeps', () => this.detectExpiredSleeps(), { every: 60_000 });
+    await this.queue.schedule('wake-pending-timeouts', () => this.detectPendingTimeouts(), { every: 60_000 });
+  }
+
+  @Cron(CronExpression.EVERY_MINUTE)
+  async onDetectExpiredSleepsTick() {
+    if (this.queue.enabled) return;
+    await this.detectExpiredSleeps();
+  }
+
+  @Cron(CronExpression.EVERY_MINUTE)
+  async onDetectPendingTimeoutsTick() {
+    if (this.queue.enabled) return;
+    await this.detectPendingTimeouts();
+  }
+
   // ============================================
   // CRON — Détection expiration sommeil → WAKE_PENDING
   // Toutes les 60 secondes
   // ============================================
-  @Cron(CronExpression.EVERY_MINUTE)
   async detectExpiredSleeps() {
     if (!this.cronEnabled) return;
 
@@ -74,7 +101,6 @@ export class WakeService {
   // CRON — Auto-wake après timeout (par défaut 15 min)
   // Toutes les 60 secondes
   // ============================================
-  @Cron(CronExpression.EVERY_MINUTE)
   async detectPendingTimeouts() {
     if (!this.cronEnabled) return;
 
@@ -120,6 +146,7 @@ export class WakeService {
           wakePendingSince: null,
         },
       });
+      await this.targets.invalidateAll();
 
       this.logger.warn(`  → ${machine.name} : RÉVEIL AUTO (personne n'a répondu en ${timeoutMin}min)`);
 

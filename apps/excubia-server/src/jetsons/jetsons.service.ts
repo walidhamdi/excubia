@@ -7,12 +7,17 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { TENANT_PRISMA, type TenantPrisma } from '../prisma/tenant-prisma';
-import { resolveCompanyFilter } from '../auth/company-scope';
+import { resolveCompanyFilter, resolveTargetCompany } from '../auth/company-scope';
 import type { AuthUser } from '../auth/auth-user';
 import { withDerivedStatus } from './jetson-status';
 import { JETSON_COMMANDS, type JetsonCommand } from './jetson-command';
 import { DetectedDevicesRegistry } from './detected-devices.registry';
+import { JetsonRegistryService } from './jetson-registry.service';
 import { LivenessRegistry } from '../common/liveness-registry';
+import { IngestTargetCache } from '../cache/ingest-target-cache.service';
+import { MachineUpdateBroadcaster } from '../mqtt-gateway/machine-update-broadcaster';
+import { EventsGateway } from '../mqtt-gateway/events.gateway';
+import { onAnyNetwork } from './same-network';
 
 const JETSON_VIEW = {
   machine: { select: { id: true, name: true, zone: true, companyId: true } },
@@ -43,6 +48,17 @@ export class JetsonsService {
     private rawPrisma: PrismaService,
     private readonly detected: DetectedDevicesRegistry,
     private readonly liveness: LivenessRegistry,
+    // Declarer, lier, delier ou supprimer un boitier change ce que
+    // l'ingestion MQTT resout pour son matricule.
+    private readonly targets: IngestTargetCache,
+    // L'ingestion ne re-diffuse plus la machine a chaque trame : lier ou
+    // delier un boitier diffuse lui-meme la machine concernee.
+    private readonly broadcaster: MachineUpdateBroadcaster,
+    // Creation d'une ligne a partir d'un detecte — partagee avec l'enrolement.
+    private readonly registry: JetsonRegistryService,
+    // Un boitier qui entre dans la flotte d'une societe doit apparaitre chez
+    // ses admins sans rechargement — voir `announce`.
+    private readonly gateway: EventsGateway,
   ) {}
 
   /**
@@ -122,7 +138,8 @@ export class JetsonsService {
       },
       include: JETSON_VIEW,
     });
-    return withDerivedStatus(jetson, this.liveness.thresholdFor(jetson.id));
+    await this.targets.invalidateAll();
+    return this.announce(withDerivedStatus(jetson, this.liveness.thresholdFor(jetson.id)));
   }
 
   /**
@@ -211,11 +228,54 @@ export class JetsonsService {
   }
 
   /**
+   * Detectes que l'admin d'une usine peut voir : ceux qui partagent un reseau
+   * avec lui — l'adresse de son navigateur, ou celle d'un boitier deja dans
+   * sa flotte. Un detecte n'appartient a personne ; le reseau est ce qui
+   * rattache l'appareil a l'usine ou il est branche.
+   *
+   * Le code d'appairage est retire : il sert a prouver la presence physique
+   * a qui ne voit PAS l'appareil, ce n'est pas le cas ici.
+   */
+  async listNearbyDetected(user: AuthUser, requestIp: string | null) {
+    const references = [requestIp, ...(await this.companyIps(user.companyId))];
+    return (await this.detected.list())
+      .filter((d) => onAnyNetwork([d.sourceIp, d.ip], references))
+      .map(({ pairingCode: _code, sourceIp: _source, ...visible }) => visible);
+  }
+
+  /**
+   * Adoption par l'admin d'usine, dans SA societe. Meme regle de visibilite
+   * que `listNearbyDetected` : un matricule hors de son reseau repond 404,
+   * comme s'il n'existait pas.
+   */
+  async adoptNearby(matricule: string, label: string | undefined, user: AuthUser, requestIp: string | null) {
+    if (!user.companyId) throw new BadRequestException('Aucune societe rattachee a ce compte');
+    const visible = await this.listNearbyDetected(user, requestIp);
+    if (!visible.some((d) => d.matricule === matricule)) {
+      throw new NotFoundException('Boitier detecte introuvable sur votre reseau');
+    }
+    const created = await this.registry.adoptDetected(matricule, { label, companyId: user.companyId });
+    this.gateway.emitDetectedChanged();
+    return this.announce(await this.viewOf(created.id));
+  }
+
+  /** Adresses connues des boitiers de la societe. */
+  private async companyIps(companyId: string | null | undefined): Promise<string[]> {
+    if (!companyId) return [];
+    const rows = await this.rawPrisma.jetson.findMany({
+      where: { companyId, lastKnownIp: { not: null } },
+      select: { lastKnownIp: true },
+    });
+    return rows.map((r) => r.lastKnownIp!);
+  }
+
+  /**
    * ADOPTION : un boitier detecte devient un boitier de la flotte.
    *
-   * C'est ICI, et nulle part ailleurs, qu'un appareil entre en base. Tant que
-   * personne n'a adopte, rien n'est ecrit — c'est ce qui garantit qu'aucune
-   * ligne orpheline ne peut apparaitre toute seule.
+   * Un appareil n'entre en base que par une decision : cette adoption, la
+   * reclamation par code (`claim`) ou l'enrolement avec le jeton d'une
+   * societe. Les trois passent par `JetsonRegistryService.adoptDetected` ;
+   * aucune ligne orpheline ne peut apparaitre toute seule.
    *
    * L'allocation peut se faire dans le meme geste (`companyId`) ou plus tard :
    * adopter, c'est reconnaitre l'appareil ; l'allouer, c'est lui donner un
@@ -223,40 +283,73 @@ export class JetsonsService {
    * quelle usine il ira.
    */
   async adopt(matricule: string, data: { label?: string; companyId?: string | null }) {
-    const trimmed = matricule?.trim();
-    if (!trimmed) throw new BadRequestException('Matricule requis');
+    const created = await this.registry.adoptDetected(matricule, data);
+    this.gateway.emitDetectedChanged();
+    return this.announce(await this.viewOf(created.id));
+  }
 
-    const already = await this.rawPrisma.jetson.findUnique({ where: { matricule: trimmed } });
-    if (already) {
-      this.detected.forget(trimmed);
-      throw new ConflictException('Ce boitier est deja dans la flotte');
-    }
-
-    // Le detecte porte l'IP et le libelle remontes par l'appareil : on les
-    // reprend plutot que de creer une ligne vide a cote de ce qu'on sait deja.
-    const seen = this.detected.get(trimmed);
-
-    if (data.companyId) {
-      const company = await this.rawPrisma.company.findUnique({ where: { id: data.companyId } });
-      if (!company) throw new BadRequestException(`Societe ${data.companyId} introuvable`);
-    }
-
-    const jetson = await this.rawPrisma.jetson.create({
-      data: {
-        matricule: trimmed,
-        label: data.label?.trim() || seen?.label || null,
-        companyId: data.companyId ?? null,
-        lastKnownIp: seen?.ip ?? null,
-        lastSeenAt: seen?.lastSeenAt ?? new Date(),
-        source: seen?.source ?? 'announce',
-        ...(seen?.sensors.length ? { raw: { sensors: seen.sensors } as never } : {}),
-      },
-      include: JETSON_VIEW,
+  /**
+   * RECLAMATION par code d'appairage : l'admin d'une usine saisit le code
+   * qu'affiche l'appareil, depuis l'onglet boitier d'une machine.
+   *
+   * Adopte, alloue a la societe de la machine et lie, en un seul geste. Le
+   * code prouve qu'on a l'appareil sous les yeux — c'est ce qui permet de
+   * ne pas passer par le SUPER_ADMIN, qui seul voit la liste des detectes.
+   *
+   * Ordre des verifications : la machine d'abord. Un code valide ne doit
+   * rien adopter si la cible est refusee, sinon l'appareil quitterait les
+   * detectes pour une societe qui ne pourra pas s'en servir.
+   */
+  async claim(code: string, machineId: string, user: AuthUser) {
+    const machine = await this.rawPrisma.machine.findUnique({
+      where: { id: machineId },
+      select: { id: true, companyId: true },
     });
+    const allowed =
+      machine && (user.role === 'SUPER_ADMIN' || machine.companyId === user.companyId);
+    if (!machine || !allowed) {
+      // Meme message que `bind` : rien ne renseigne sur le parc d'autrui.
+      throw new BadRequestException('Machine inconnue dans votre societe');
+    }
 
-    // Il a quitte le transitoire : le laisser dans les deux listes ferait
-    // croire a deux appareils.
-    this.detected.forget(trimmed);
+    const occupant = await this.rawPrisma.jetson.findUnique({ where: { machineId } });
+    if (occupant) {
+      throw new ConflictException(
+        `Machine deja surveillee par le boitier ${occupant.label ?? occupant.matricule}`,
+      );
+    }
+
+    const device = await this.detected.findByCode(code);
+    if (!device) {
+      throw new NotFoundException(
+        "Code d'appairage inconnu ou expire — verifiez qu'il est allume et relisez le code affiche",
+      );
+    }
+
+    const created = await this.registry.adoptDetected(device.matricule, {
+      companyId: machine.companyId,
+    });
+    this.gateway.emitDetectedChanged();
+    return this.bind(created.id, machineId, user);
+  }
+
+  /**
+   * Jeton d'enrolement de la societe : configure sur un boitier, il le fait
+   * entrer directement dans la flotte de cette societe a son demarrage, sans
+   * passer par les detectes.
+   */
+  async enrollmentToken(user: AuthUser, companyId?: string) {
+    const target = resolveTargetCompany(user, companyId);
+    const company = await this.rawPrisma.company.findUnique({
+      where: { id: target },
+      select: { id: true, enrollmentToken: true },
+    });
+    if (!company) throw new NotFoundException('Societe introuvable');
+    return { companyId: company.id, enrollmentToken: company.enrollmentToken };
+  }
+
+  private async viewOf(id: string) {
+    const jetson = await this.rawPrisma.jetson.findUniqueOrThrow({ where: { id }, include: JETSON_VIEW });
     return withDerivedStatus(jetson, this.liveness.thresholdFor(jetson.id));
   }
 
@@ -287,7 +380,37 @@ export class JetsonsService {
       data: { companyId },
       include: JETSON_VIEW,
     });
-    return withDerivedStatus(updated, this.liveness.thresholdFor(updated.id));
+    return this.announce(withDerivedStatus(updated, this.liveness.thresholdFor(updated.id)));
+  }
+
+  /**
+   * Le boitier vient d'entrer dans la flotte d'une societe (adoption,
+   * declaration ou allocation par le SUPER_ADMIN).
+   *
+   * Sans cela, l'admin de la societe ne le voyait qu'au rechargement : la
+   * seule presence « en ligne » avait ete emise quand le boitier etait encore
+   * dans le pool, donc vers la room plateforme seule, et un boitier deja en
+   * ligne ne repasse pas de front. Le front relit la Flotte a la reception
+   * d'un identifiant inconnu — comme pour l'enrolement par jeton.
+   */
+  private announce<T extends {
+    id: string;
+    matricule: string;
+    companyId: string | null;
+    online: boolean;
+    lastHeartbeatAt: Date | null;
+    lastSeenAt: Date | null;
+  }>(view: T): T {
+    if (view.companyId) {
+      const lastSignal = Math.max(view.lastHeartbeatAt?.getTime() ?? 0, view.lastSeenAt?.getTime() ?? 0);
+      this.gateway.emitJetsonPresence(view.companyId, {
+        id: view.id,
+        matricule: view.matricule,
+        online: view.online,
+        lastSignalAt: lastSignal > 0 ? new Date(lastSignal).toISOString() : null,
+      });
+    }
+    return view;
   }
 
   /**
@@ -342,6 +465,13 @@ export class JetsonsService {
         include: JETSON_VIEW,
       }),
     ]);
+    await this.targets.invalidateAll();
+    // La machine gagne un boitier ; celle qu'il surveillait avant, s'il y en
+    // avait une, le perd. Les deux ecrans doivent le voir.
+    await this.broadcaster.broadcast(machineId);
+    if (jetson.machineId && jetson.machineId !== machineId) {
+      await this.broadcaster.broadcast(jetson.machineId);
+    }
     return withDerivedStatus(updated, this.liveness.thresholdFor(updated.id));
   }
 
@@ -385,6 +515,8 @@ export class JetsonsService {
         include: JETSON_VIEW,
       }),
     ]);
+    await this.targets.invalidateAll();
+    await this.broadcaster.broadcast(jetson.machineId);
     return withDerivedStatus(updated, this.liveness.thresholdFor(updated.id));
   }
 
@@ -449,6 +581,8 @@ export class JetsonsService {
         : []),
       this.rawPrisma.jetson.delete({ where: { id } }),
     ]);
+    await this.targets.invalidateAll();
+    if (jetson.machineId) await this.broadcaster.broadcast(jetson.machineId);
 
     return {
       deleted: true,
@@ -466,9 +600,10 @@ export class JetsonsService {
    * volontaire : masquer durablement un appareil qui parle reviendrait a se
    * cacher un fait du reseau.
    */
-  dismissDetected(matricule: string) {
+  async dismissDetected(matricule: string) {
     if (!matricule?.trim()) throw new BadRequestException('Matricule requis');
-    this.detected.forget(matricule.trim());
+    await this.detected.forget(matricule.trim());
+    this.gateway.emitDetectedChanged();
     return { dismissed: true, matricule: matricule.trim() };
   }
 

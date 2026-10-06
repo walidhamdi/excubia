@@ -1,4 +1,5 @@
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import { passThroughCache } from '../cache/cache.testing';
 
 import { DowntimeService } from './downtime.service';
 
@@ -35,7 +36,7 @@ const makeService = () => {
     machineStateSpan: { findFirst: async () => null, findMany: async () => [] },
     machine: { findFirst: async () => null },
   }
-  return { service: new DowntimeService(prisma), prisma, raw }
+  return { service: new DowntimeService(prisma, passThroughCache), prisma, raw }
 }
 
 const WINDOW = { from: new Date('2026-01-10T00:00:00Z'), to: new Date('2026-01-20T00:00:00Z') }

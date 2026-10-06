@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 
 import { PrismaModule } from '../prisma/prisma.module';
+import { MlBaselineController } from './ml-baseline.controller';
 import { MlBaselineService } from './ml-baseline.service';
 import { MlScoringService } from './ml-scoring.service';
 import { MlSidecarClient } from './ml-sidecar.client';
@@ -17,10 +18,14 @@ import { MlSidecarClient } from './ml-sidecar.client';
  * refabriquer un second client — donc un second disjoncteur, qui ne verrait
  * pas les echecs du premier.
  *
+ * `MlBaselineController` expose le gel de baseline (EXCUBIA-21) : sans lui,
+ * aucune machine ne quittait BOOTSTRAP sans SQL a la main.
+ *
  * Le module ne depend pas de la passerelle, donc aucun `forwardRef`.
  */
 @Module({
   imports: [PrismaModule],
+  controllers: [MlBaselineController],
   providers: [MlScoringService, MlBaselineService, MlSidecarClient],
   exports: [MlScoringService, MlBaselineService, MlSidecarClient],
 })

@@ -237,10 +237,9 @@ describe('applyTenantScope', () => {
       // INVERSION DU TEST DU LOT 2. Il documentait alors la fuite : ces
       // modeles n'etaient PAS filtres, donc une regle d'escalade d'une usine
       // s'appliquait aux autres. Il verifie maintenant le contraire.
-      for (const model of ['EscalationRule', 'DowntimeThreshold']) {
-        const { args } = applyTenantScope(model, 'findMany', {}, clientAdmin);
-        expect(args).toEqual({ where: { companyId: 'company-a' } });
-      }
+      expect(applyTenantScope('EscalationRule', 'findMany', {}, clientAdmin).args).toEqual({
+        where: { companyId: 'company-a' },
+      });
 
       // Escalade en cascade : niveaux et destinataires heritent de leur regle.
       expect(applyTenantScope('EscalationLevel', 'findMany', {}, clientAdmin).args).toEqual({
@@ -251,7 +250,7 @@ describe('applyTenantScope', () => {
       });
 
       // Notifications, alertes et renforts remontent a la machine du ticket.
-      for (const model of ['EscalationNotification', 'DowntimeAlert', 'ReinforcementRequest']) {
+      for (const model of ['EscalationNotification', 'ReinforcementRequest']) {
         const { args } = applyTenantScope(model, 'findMany', {}, clientAdmin);
         expect(args).toEqual({ where: { ticket: { machine: { companyId: 'company-a' } } } });
       }

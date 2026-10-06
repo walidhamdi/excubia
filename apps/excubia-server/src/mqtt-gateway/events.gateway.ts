@@ -11,8 +11,8 @@ import {
   OnGatewayConnection,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
-import { PrismaService } from '../prisma/prisma.service';
-import { NOTIFICATIONS_ENABLED } from '../common/feature-flags';
+import { PrincipalService } from '../auth/principal.service';
+import { DEVICE_NOTIFICATIONS_ENABLED, NOTIFICATIONS_ENABLED } from '../common/feature-flags';
 import { verifyOptions } from '../auth/jwt-options';
 import type { AppConfig } from '../config/configuration';
 import type { AuthUser, JwtPayload } from '../auth/auth-user';
@@ -22,6 +22,15 @@ import type { MachineStateCategory, MachineStatus, StopReasonSource } from '@pri
 const PLATFORM_ROOM = 'platform';
 
 const companyRoom = (companyId: string) => `company:${companyId}`;
+
+/** Charge utile de `jetson:presence`. Voir `emitJetsonPresence`. */
+export interface JetsonPresencePayload {
+  id: string;
+  matricule: string;
+  online: boolean;
+  /** ISO du dernier signe de vie connu. */
+  lastSignalAt: string | null;
+}
 
 /** Charge utile de `machine:state`. Voir `emitMachineState`. */
 export interface MachineStatePayload {
@@ -50,6 +59,24 @@ const REAUTH_GRACE_MS = 30_000;
  * techniciens — d'ou le prefixe par societe.
  */
 const zoneRoom = (companyId: string, zone: string) => `company:${companyId}:zone:${zone}`;
+
+/**
+ * Faut-il sonner pour cet ordre ? Seulement s'il est CRITICAL, et seulement
+ * la PREMIERE fois qu'on le voit (front montant) : `seen` retient les ordres
+ * deja annonces. Borne a `cap` entrees, les plus anciennes sortent d'abord.
+ */
+export function shouldNotifyOrder(
+  seen: Set<string>,
+  order: { id?: string; priority?: string | null } | null | undefined,
+  cap = 1000,
+): boolean {
+  if (!order?.id || order.priority !== 'CRITICAL' || seen.has(order.id)) return false;
+  seen.add(order.id);
+  // ponytail: memoire par processus, perdue au redemarrage — un ordre recree
+  // apres restart re-sonnerait. Persister (colonne notifiedAt) si ca gene.
+  if (seen.size > cap) seen.delete(seen.values().next().value as string);
+  return true;
+}
 
 type SocketUser = Pick<AuthUser, 'id' | 'role' | 'companyId'> & {
   /** Expiration (ms epoch) de l'access token qui a ouvert — ou prolonge — la connexion. */
@@ -127,9 +154,8 @@ export class EventsGateway implements OnGatewayConnection {
 
   constructor(
     private readonly jwt: JwtService,
-    // Client BRUT : on authentifie ici, aucun contexte tenant n'existe encore —
-    // exactement comme dans JwtAuthGuard.
-    private readonly prisma: PrismaService,
+    // Meme chargement que JwtAuthGuard, cache invalide a l'ecriture compris.
+    private readonly principals: PrincipalService,
     config: ConfigService<AppConfig, true>,
   ) {
     // Memes options que l'HTTP : algorithme unique, emetteur et audience
@@ -158,13 +184,13 @@ export class EventsGateway implements OnGatewayConnection {
     // Le compte est RELU en base, jamais deduit du jeton — meme regle que
     // JwtAuthGuard. Un compte desactive ne doit pas pouvoir prolonger sa
     // connexion avec un jeton encore valide.
-    const user = await this.prisma.user.findUnique({
-      where: { id: payload.id },
-      select: { id: true, role: true, companyId: true, isActive: true },
-    });
+    const user = await this.principals.load(payload.id);
     if (!user || !user.isActive) throw new Error('utilisateur inconnu ou desactive');
     if (user.role !== 'SUPER_ADMIN' && !user.companyId) {
       throw new Error('compte sans societe rattachee');
+    }
+    if (user.companyId && !(await this.principals.isCompanyActive(user.companyId))) {
+      throw new Error('societe desactivee');
     }
 
     return {
@@ -382,7 +408,19 @@ export class EventsGateway implements OnGatewayConnection {
     // que le mobile aura bascule sur `repair-order:*`.
     this.broadcast(companyId, 'ticket:new', ticket);
     this.broadcast(companyId, 'repair-order:new', ticket);
+    const order = ticket as { id?: string; priority?: string; errorCode?: string | null; machine?: { name?: string } };
+    if (shouldNotifyOrder(this.notifiedOrders, order)) {
+      this.emitEscalation(companyId, {
+        repairOrderId: order.id,
+        priority: order.priority,
+        machineName: order.machine?.name ?? null,
+        errorCode: order.errorCode ?? null,
+      });
+    }
   }
+
+  /** Ordres CRITICAL deja annonces — voir `shouldNotifyOrder`. */
+  private readonly notifiedOrders = new Set<string>();
 
   emitTicketUpdate(companyId: string, ticket: unknown) {
     this.broadcast(companyId, 'ticket:update', ticket);
@@ -398,9 +436,18 @@ export class EventsGateway implements OnGatewayConnection {
     this.emitTicketUpdate(companyId, repairOrder);
   }
 
+  /**
+   * Etat d'escalade d'un ordre qui change (alerte, rappel, refus, « je m'en
+   * occupe », pause). PAS soumis a `NOTIFICATIONS_ENABLED` : ce n'est pas un
+   * bandeau, c'est le rafraichissement des ecrans qui suivent l'ordre.
+   */
+  emitEscalationUpdate(companyId: string, data: { repairOrderId: string } & Record<string, unknown>) {
+    this.broadcast(companyId, 'escalation:update', data);
+  }
+
   emitEscalation(companyId: string, data: unknown) {
-    // NOTIF-DISABLED: purement notificatif — l'ordre de reparation qu'il
-    // accompagne est deja pousse par `ticket:new`, qui alimente les listes.
+    // Purement notificatif — l'ordre qu'il accompagne est deja pousse par
+    // `ticket:new`. Appele par `emitNewTicket`, ordres CRITICAL seulement.
     if (!NOTIFICATIONS_ENABLED) return;
     this.broadcast(companyId, 'escalation:triggered', data);
   }
@@ -417,6 +464,19 @@ export class EventsGateway implements OnGatewayConnection {
   }
 
   /**
+   * Un boitier configure vient de passer en ligne ou hors ligne.
+   *
+   * Etat, pas notification : non soumis a NOTIFICATIONS_ENABLED. Emis sur les
+   * FRONTS seulement (voir LivenessRegistry), il ne peut pas inonder. Un
+   * boitier du pool plateforme n'a pas de societe : room plateforme seule.
+   */
+  emitJetsonPresence(companyId: string | null, payload: JetsonPresencePayload) {
+    const rooms: string[] = [PLATFORM_ROOM];
+    if (companyId) rooms.push(companyRoom(companyId));
+    this.server.to(rooms).emit('jetson:presence', payload);
+  }
+
+  /**
    * Un Jetson vient d'etre detecte sur le reseau, pas encore rattache. Tant
    * qu'il n'est pas reclame il n'appartient a aucune societe : on notifie donc
    * la room `platform` (SUPER_ADMIN). S'il correspond deja a une Machine, on
@@ -425,10 +485,23 @@ export class EventsGateway implements OnGatewayConnection {
   emitDeviceDetected(payload: unknown, companyId?: string | null) {
     // NOTIF-DISABLED: signal purement notificatif — le panneau « Détectés » de
     // la Flotte lit le registre en HTTP, il n'a pas besoin de ce push.
-    if (!NOTIFICATIONS_ENABLED) return;
+    if (!DEVICE_NOTIFICATIONS_ENABLED) return;
     const rooms: string[] = [PLATFORM_ROOM];
     if (companyId) rooms.push(companyRoom(companyId));
     this.server.to(rooms).emit('device:detected', payload);
+  }
+
+  /**
+   * La liste des detectes a change (apparition, adoption, oubli). Signal NU,
+   * diffuse a tous : chaque front relit SA vue — le SUPER_ADMIN toute la
+   * liste, un CLIENT_ADMIN les seuls detectes de son reseau. Aucune donnee
+   * d'appareil ne circule ici, donc rien ne fuit d'une usine a l'autre.
+   *
+   * Etat, pas notification : emis une fois par evenement de liste, jamais a
+   * chaque battement — non soumis a NOTIFICATIONS_ENABLED.
+   */
+  emitDetectedChanged() {
+    this.server.emit('jetson:detected', {});
   }
 
   /** Un Jetson detecte ne repond plus : le dashboard passe son statut hors ligne. */
@@ -436,7 +509,7 @@ export class EventsGateway implements OnGatewayConnection {
     // NOTIF-DISABLED: LA source du spam. Re-emis toutes les 30 s pour chaque
     // boitier muet, sans memoire de l'avoir deja dit. La presence hors ligne
     // reste lisible dans la Flotte, calculee a la lecture.
-    if (!NOTIFICATIONS_ENABLED) return;
+    if (!DEVICE_NOTIFICATIONS_ENABLED) return;
     const rooms: string[] = [PLATFORM_ROOM];
     if (companyId) rooms.push(companyRoom(companyId));
     this.server.to(rooms).emit('device:offline', payload);

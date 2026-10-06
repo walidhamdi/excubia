@@ -2,6 +2,7 @@ import { Global, Module, forwardRef } from '@nestjs/common';
 import { ValidationRequestsController } from './validation-requests.controller';
 import { ValidationRequestsService } from './validation-requests.service';
 import { PushService } from './push.service';
+import { PushTokensController } from './push-tokens.controller';
 import { MqttGatewayModule } from '../mqtt-gateway/mqtt-gateway.module';
 
 /**
@@ -13,7 +14,7 @@ import { MqttGatewayModule } from '../mqtt-gateway/mqtt-gateway.module';
 @Global()
 @Module({
   imports: [forwardRef(() => MqttGatewayModule)],
-  controllers: [ValidationRequestsController],
+  controllers: [ValidationRequestsController, PushTokensController],
   providers: [ValidationRequestsService, PushService],
   exports: [ValidationRequestsService, PushService],
 })

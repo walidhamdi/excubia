@@ -4,12 +4,57 @@ import { TENANT_PRISMA, type TenantPrisma } from '../prisma/tenant-prisma';
 import { companyIdScope, machineCriteria } from '../auth/company-read-scope';
 import { resolveCompanyFilter } from '../auth/company-scope';
 import type { AuthUser } from '../auth/auth-user';
+import { CacheService } from '../cache/cache.service';
+import { bucketTime, cacheKey, readScopeKey } from '../cache/cache-key';
+
+interface KpiFilters {
+  from?: string;
+  to?: string;
+  zone?: string;
+  machineId?: string;
+  userId?: string;
+  priority?: string;
+}
+
+/**
+ * Durees de cache. Ces ecrans sont des TABLEAUX DE BORD, pas la source de
+ * verite : un chiffre vieux de quelques secondes y est acceptable, et aucune
+ * ecriture ne les invalide — le TTL suffit.
+ *
+ * `health` est interroge toutes les 10 s par chaque onglet ouvert des deux
+ * dashboards, avec un `count` sur toute la table Event : c'est le premier
+ * poste de charge evitable du serveur.
+ */
+const HEALTH_TTL_SEC = 10;
+const KPIS_TTL_SEC = 60;
 
 @Injectable()
 export class AnalyticsService {
-  constructor(@Inject(TENANT_PRISMA) private prisma: TenantPrisma) {}
+  constructor(
+    @Inject(TENANT_PRISMA) private prisma: TenantPrisma,
+    private readonly cache: CacheService,
+  ) {}
 
   async getSystemHealth(user?: AuthUser, companyId?: string) {
+    // Seul le bloc BASE est mis en cache : uptime et memoire decrivent CE
+    // processus, et un replica ne doit pas afficher ceux d'un autre.
+    const stored = await this.cache.wrap(
+      cacheKey('analytics:health', readScopeKey(user, companyId)),
+      HEALTH_TTL_SEC,
+      () => this.loadSystemHealth(user, companyId),
+    );
+    return {
+      server: {
+        uptime: process.uptime(),
+        nodeVersion: process.version,
+        memoryUsage: process.memoryUsage(),
+        platform: process.platform,
+      },
+      ...stored,
+    };
+  }
+
+  private async loadSystemHealth(user?: AuthUser, companyId?: string) {
     // Scope societe : direct pour machines et comptes, par la relation machine
     // pour les evenements et les ordres, qui n'ont pas de societe a eux.
     const own = companyIdScope(user, companyId);
@@ -21,12 +66,15 @@ export class AnalyticsService {
       where: own,
       include: { jetson: { select: { matricule: true, lastKnownIp: true, lastHeartbeatAt: true } } },
     });
-    const totalEvents = await this.prisma.event.count({ where: byMachine });
-    const totalTickets = await this.prisma.repairOrder.count({ where: byMachine });
-    const openTickets = await this.prisma.repairOrder.count({
-      where: { status: { in: ['OPEN', 'ASSIGNED', 'IN_PROGRESS'] }, ...byMachine },
-    });
-    const users = await this.prisma.user.count({ where: own });
+    // Independants : en parallele plutot qu'a la file.
+    const [totalEvents, totalTickets, openTickets, users] = await Promise.all([
+      this.prisma.event.count({ where: byMachine }),
+      this.prisma.repairOrder.count({ where: byMachine }),
+      this.prisma.repairOrder.count({
+        where: { status: { in: ['OPEN', 'ASSIGNED', 'IN_PROGRESS'] }, ...byMachine },
+      }),
+      this.prisma.user.count({ where: own }),
+    ]);
 
     // Une machine « equipee » est une machine a laquelle un boitier est LIE.
     // L'IP et le matricule decrivent ce boitier, plus l'equipement.
@@ -47,12 +95,6 @@ export class AnalyticsService {
     const machinesWithoutJetson = machines.filter(m => !m.jetson);
 
     return {
-      server: {
-        uptime: process.uptime(),
-        nodeVersion: process.version,
-        memoryUsage: process.memoryUsage(),
-        platform: process.platform,
-      },
       database: {
         totalMachines: machines.length,
         totalEvents,
@@ -64,18 +106,19 @@ export class AnalyticsService {
       machinesWithoutJetson: machinesWithoutJetson.map(m => ({ id: m.id, name: m.name, zone: m.zone })),
     };
   }
-  async getKpis(
-    filters: {
-      from?: string;
-      to?: string;
-      zone?: string;
-      machineId?: string;
-      userId?: string;
-      priority?: string;
-    },
-    user?: AuthUser,
-    companyId?: string,
-  ) {
+  async getKpis(filters: KpiFilters, user?: AuthUser, companyId?: string) {
+    return this.cache.wrap(
+      cacheKey('analytics:kpis', readScopeKey(user, companyId), {
+        ...filters,
+        from: bucketTime(filters.from, KPIS_TTL_SEC),
+        to: bucketTime(filters.to, KPIS_TTL_SEC),
+      }),
+      KPIS_TTL_SEC,
+      () => this.loadKpis(filters, user, companyId),
+    );
+  }
+
+  private async loadKpis(filters: KpiFilters, user?: AuthUser, companyId?: string) {
     // TOUT ce que renvoie cette methode derive de `tickets` et `events` :
     // KPIs, graphes, table machines, table techniciens. Scoper ces deux
     // requetes scope donc l'ensemble — il n'y a pas d'agregat a borner

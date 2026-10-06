@@ -46,6 +46,7 @@ export const RESOURCE_LABELS: Record<string, string> = {
   analytics: '📊 Analyses',
   systemhealth: '🩺 Santé système',
   learning: '🧠 Apprentissage',
+  ml: '🤖 Modèle ML',
   upload: '📎 Pièces jointes',
 };
 
@@ -133,8 +134,13 @@ export const PERMISSIONS: readonly PermissionDef[] = [
 
   p('auditlog:read', 'Consulter les journaux de sa société'),
   p('analytics:read', 'Consulter les indicateurs et exports'),
-  p('systemhealth:read', 'Consulter la santé du système'),
+  // PLATEFORME : etat du modele IA, du sidecar ML et du parc — l'affaire de
+  // l'exploitant, pas des societes clientes.
+  p('systemhealth:read', 'Consulter la santé du système et du modèle IA', 'platform'),
   p('learning:manage', 'Piloter le mode d’apprentissage d’une machine'),
+  // PLATEFORME : une baseline gelee ne se remplace pas (EXCUBIA-21). Une
+  // reference ratee fausserait chaque score de la machine, sans recours.
+  p('ml:baseline-freeze', 'Geler la baseline ML d’une machine (irréversible)', 'platform'),
   p('upload:create', 'Joindre une photo ou un audio à un ticket'),
 ] as const;
 
@@ -221,7 +227,10 @@ const AUTHENTICATED_BASELINE: readonly string[] = [
   'knowledge:validate',
   'user:read',
   'analytics:read',
-  'systemhealth:read',
+  // `systemhealth:read` n'est PAS dans le socle : la page Santé Système était
+  // gardée par un mot de passe codé en dur côté navigateur (EXCUBIA-36). Le
+  // garde est désormais cette permission, de portée PLATEFORME : seul le
+  // SUPER_ADMIN la détient, aucun rôle de société ne peut la recevoir.
   'upload:create',
   // ---- contestées : ouvertes par omission d'un `@Roles`, pas par décision --
   'escalation:manage',

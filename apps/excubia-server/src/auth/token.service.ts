@@ -7,6 +7,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import type { AppConfig } from '../config/configuration';
 import { accessSignOptions } from './jwt-options';
 import { AuthAuditService, type RequestContext } from './auth-audit.service';
+import { QueueService } from '../queue/queue.service';
 
 /** 32 octets aleatoires : 2^256 possibilites, indevinable par construction. */
 const REFRESH_TOKEN_BYTES = 32;
@@ -83,9 +84,27 @@ export class TokenService {
     private readonly jwt: JwtService,
     private readonly audit: AuthAuditService,
     config: ConfigService<AppConfig, true>,
+    private readonly queue: QueueService,
   ) {
     this.jwtConfig = config.get('jwt', { infer: true });
     this.refreshTtlMs = parseDuration(this.jwtConfig.refreshExpiresIn);
+  }
+
+  /**
+   * Purge des refresh tokens expires, chaque nuit a 3 h.
+   *
+   * AVEC BullMQ : travail periodique UNIQUE pour tout le cluster — un `@Cron`
+   * tournerait sur chaque replica. SANS : le `@Cron` ci-dessous, gate par
+   * `queue.enabled`, fait le travail sur ce seul processus, comme avant.
+   */
+  async onModuleInit() {
+    await this.queue.schedule('refresh-token-purge', () => this.purgeExpired(), { pattern: '0 0 3 * * *' });
+  }
+
+  @Cron(CronExpression.EVERY_DAY_AT_3AM)
+  async onPurgeExpiredTick() {
+    if (this.queue.enabled) return;
+    await this.purgeExpired();
   }
 
   /** Secondes de validite de l'access token, pour le client. */
@@ -160,7 +179,16 @@ export class TokenService {
     const existing = await this.prisma.refreshToken.findUnique({
       where: { tokenHash },
       include: {
-        user: { select: { id: true, email: true, role: true, companyId: true, isActive: true } },
+        user: {
+          select: {
+            id: true,
+            email: true,
+            role: true,
+            companyId: true,
+            isActive: true,
+            company: { select: { isActive: true } },
+          },
+        },
       },
     });
     if (!existing) throw invalid();
@@ -190,6 +218,12 @@ export class TokenService {
     // depuis l'emission ne doit pas pouvoir prolonger sa session.
     if (!existing.user.isActive) {
       await this.revokeFamily(existing.familyId, 'account-disabled');
+      throw invalid();
+    }
+    // Meme regle pour la SOCIETE : une societe desactivee ne prolonge
+    // aucune session de ses comptes.
+    if (existing.user.company && !existing.user.company.isActive) {
+      await this.revokeFamily(existing.familyId, 'company-disabled');
       throw invalid();
     }
 
@@ -285,7 +319,6 @@ export class TokenService {
    * le 3, pour reutilisation » lors d'une enquete. Passe ce delai ils
    * n'apprennent plus rien et n'occupent que de la place.
    */
-  @Cron(CronExpression.EVERY_DAY_AT_3AM)
   async purgeExpired(): Promise<void> {
     const cutoff = new Date(Date.now() - 30 * 86_400_000);
     const { count } = await this.prisma.refreshToken.deleteMany({

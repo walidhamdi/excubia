@@ -1,9 +1,11 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { REDIS_CLIENT, type RedisClient } from '../redis/redis.module';
 
 /**
  * Verrouillage progressif des tentatives de connexion.
  *
- * EN MEMOIRE, pas en base — et c'est un choix, pas un raccourci :
+ * EN MEMOIRE ou dans REDIS, jamais en base — et c'est un choix, pas un
+ * raccourci :
  *
  *   - un verrou est ephemere par nature ; le PERSISTER, c'est persister
  *     l'echec de quelqu'un qui a simplement mal tape ;
@@ -16,6 +18,11 @@ import { Injectable, Logger } from '@nestjs/common';
  * Deux compteurs INDEPENDANTS :
  *   - par COMPTE, contre le forcage d'un mot de passe sur une cible connue ;
  *   - par IP, contre le balayage de nombreux comptes depuis un meme point.
+ *
+ * Redis, quand il est configure, fait partager les compteurs aux replicas :
+ * sinon un attaquant repartit ses essais entre instances, et chaque instance
+ * n'en voit qu'une fraction. Redis indisponible, on retombe sur la memoire —
+ * un verrou local vaut mieux que pas de verrou.
  *
  * Les deux sont necessaires. Le compteur par compte seul laisserait passer la
  * pulverisation (un essai sur mille comptes) ; le compteur par IP seul serait
@@ -55,10 +62,42 @@ export interface LockStatus {
   retryAfterSec: number;
 }
 
+/**
+ * `registerFailure` en une seule operation atomique cote Redis : des essais
+ * PARALLELES (la forme meme d'une attaque) ne doivent pas se marcher dessus
+ * entre la lecture du compteur et son ecriture. Renvoie `lockedUntil`.
+ */
+const REGISTER_FAILURE_LUA = `
+local now = tonumber(ARGV[1])
+local window = tonumber(ARGV[2])
+local threshold = tonumber(ARGV[3])
+local failures = tonumber(redis.call('HGET', KEYS[1], 'f') or '0')
+local last = tonumber(redis.call('HGET', KEYS[1], 'l') or '0')
+if failures > 0 and now - last < window then failures = failures + 1 else failures = 1 end
+local lockedUntil = 0
+if failures >= threshold then
+  local step = math.min(failures - threshold, tonumber(ARGV[4]) - 1)
+  lockedUntil = now + tonumber(ARGV[5 + step])
+end
+redis.call('HSET', KEYS[1], 'f', failures, 'u', lockedUntil, 'l', now)
+redis.call('PEXPIRE', KEYS[1], math.max(window, lockedUntil - now))
+return lockedUntil
+`;
+
+/** Prefixe Redis des compteurs ; le prefixe global du client s'y ajoute. */
+const REDIS_PREFIX = 'lock:';
+
+const UNLOCKED: LockStatus = { locked: false, retryAfterSec: 0 };
+
 @Injectable()
 export class LoginAttemptRegistry {
   private readonly logger = new Logger(LoginAttemptRegistry.name);
   private readonly attempts = new Map<string, AttemptState>();
+
+  constructor(
+    // Optionnel : les tests unitaires construisent le registre sans module.
+    @Optional() @Inject(REDIS_CLIENT) private readonly redis: RedisClient = null,
+  ) {}
 
   /** Une cle par dimension : l'email et l'IP ne se melangent pas. */
   private static accountKey(email: string) {
@@ -68,13 +107,16 @@ export class LoginAttemptRegistry {
     return `ip:${ip}`;
   }
 
-  private status(key: string, now: number): LockStatus {
-    const state = this.attempts.get(key);
-    if (!state || state.lockedUntil <= now) return { locked: false, retryAfterSec: 0 };
-    return {
-      locked: true,
-      retryAfterSec: Math.ceil((state.lockedUntil - now) / 1000),
-    };
+  private async status(key: string, now: number): Promise<LockStatus> {
+    if (this.redis) {
+      try {
+        const raw = await this.redis.hget(REDIS_PREFIX + key, 'u');
+        return toStatus(raw ? Number(raw) : 0, now);
+      } catch (err) {
+        this.redisDown(err);
+      }
+    }
+    return toStatus(this.attempts.get(key)?.lockedUntil ?? 0, now);
   }
 
   /**
@@ -84,13 +126,32 @@ export class LoginAttemptRegistry {
    * ne doit pas consommer un bcrypt, sinon le verrou lui-meme devient le
    * levier de deni de service qu'il est cense empecher.
    */
-  check(email: string, ip?: string, now = Date.now()): LockStatus {
-    const account = this.status(LoginAttemptRegistry.accountKey(email), now);
-    const address = ip ? this.status(LoginAttemptRegistry.ipKey(ip), now) : { locked: false, retryAfterSec: 0 };
+  async check(email: string, ip?: string, now = Date.now()): Promise<LockStatus> {
+    const [account, address] = await Promise.all([
+      this.status(LoginAttemptRegistry.accountKey(email), now),
+      ip ? this.status(LoginAttemptRegistry.ipKey(ip), now) : UNLOCKED,
+    ]);
     return account.retryAfterSec >= address.retryAfterSec ? account : address;
   }
 
-  private registerFailure(key: string, now: number): boolean {
+  private async registerFailure(key: string, now: number): Promise<boolean> {
+    if (this.redis) {
+      try {
+        const lockedUntil = (await this.redis.eval(
+          REGISTER_FAILURE_LUA,
+          1,
+          REDIS_PREFIX + key,
+          now,
+          ATTEMPT_WINDOW_MS,
+          LOCKOUT_THRESHOLD,
+          LOCKOUT_STEPS_MS.length,
+          ...LOCKOUT_STEPS_MS,
+        )) as number;
+        return lockedUntil > now;
+      } catch (err) {
+        this.redisDown(err);
+      }
+    }
     const previous = this.attempts.get(key);
     // Serie interrompue : on repart de zero plutot que d'accumuler les echecs
     // d'hier avec ceux d'aujourd'hui.
@@ -109,9 +170,11 @@ export class LoginAttemptRegistry {
   }
 
   /** Enregistre un echec sur les deux dimensions. Renvoie true si un verrou vient de tomber. */
-  fail(email: string, ip?: string, now = Date.now()): boolean {
-    const lockedAccount = this.registerFailure(LoginAttemptRegistry.accountKey(email), now);
-    const lockedIp = ip ? this.registerFailure(LoginAttemptRegistry.ipKey(ip), now) : false;
+  async fail(email: string, ip?: string, now = Date.now()): Promise<boolean> {
+    const [lockedAccount, lockedIp] = await Promise.all([
+      this.registerFailure(LoginAttemptRegistry.accountKey(email), now),
+      ip ? this.registerFailure(LoginAttemptRegistry.ipKey(ip), now) : false,
+    ]);
     if (lockedAccount || lockedIp) {
       this.logger.warn(
         `Verrouillage apres echecs repetes — compte=${email.toLowerCase()} ip=${ip ?? 'inconnue'}`,
@@ -126,8 +189,15 @@ export class LoginAttemptRegistry {
    * Sinon un attaquant possedant un compte valide s'en servirait comme
    * remise a zero entre deux salves contre les autres.
    */
-  succeed(email: string): void {
-    this.attempts.delete(LoginAttemptRegistry.accountKey(email));
+  async succeed(email: string): Promise<void> {
+    const key = LoginAttemptRegistry.accountKey(email);
+    this.attempts.delete(key);
+    if (!this.redis) return;
+    try {
+      await this.redis.del(REDIS_PREFIX + key);
+    } catch (err) {
+      this.redisDown(err);
+    }
   }
 
   /** Purge des entrees devenues sans objet, quand le registre atteint sa borne. */
@@ -147,8 +217,27 @@ export class LoginAttemptRegistry {
     }
   }
 
-  /** Tests seulement. */
-  reset(): void {
+  /** Tests seulement. Avec Redis, efface aussi les compteurs partages. */
+  async reset(): Promise<void> {
     this.attempts.clear();
+    if (!this.redis) return;
+    // SCAN ne recoit pas le prefixe du client : on le pose soi-meme, puis on
+    // le retire avant DEL, qui, lui, le rajoute.
+    const prefix = this.redis.options.keyPrefix ?? '';
+    let cursor = '0';
+    do {
+      const [next, keys] = await this.redis.scan(cursor, 'MATCH', `${prefix}${REDIS_PREFIX}*`, 'COUNT', 500);
+      cursor = next;
+      if (keys.length) await this.redis.del(...keys.map((k) => k.slice(prefix.length)));
+    } while (cursor !== '0');
   }
+
+  private redisDown(err: unknown) {
+    this.logger.warn(`Verrouillage en memoire (Redis : ${(err as Error).message})`);
+  }
+}
+
+function toStatus(lockedUntil: number, now: number): LockStatus {
+  if (lockedUntil <= now) return UNLOCKED;
+  return { locked: true, retryAfterSec: Math.ceil((lockedUntil - now) / 1000) };
 }

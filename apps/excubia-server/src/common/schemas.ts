@@ -49,6 +49,13 @@ export const loginSchema = Joi.object({
   password: Joi.string().max(200).required(),
 });
 
+/** `POST /ml/baselines/:machineId/freeze` — seuils optionnels, bornes basses de securite. */
+export const freezeBaselineSchema = Joi.object({
+  modelVersion: Joi.string().trim().max(100),
+  minWindows: Joi.number().integer().min(100),
+  minDays: Joi.number().min(1),
+});
+
 export const refreshSchema = Joi.object({
   refreshToken: Joi.string().trim().max(200).required(),
 });
@@ -200,6 +207,7 @@ export const enrollSchema = Joi.object({
   jetsonIp: shortText.optional().allow(null, ''),
   sensors: Joi.array().items(shortText).max(64).optional(),
   enrollmentSecret: Joi.string().max(512).optional(),
+  companyToken: Joi.string().max(512).optional().allow(null, ''),
 }).unknown(true);
 
 // ---------------------------------------------------------------------------
@@ -212,6 +220,11 @@ export const adoptJetsonSchema = Joi.object({
   companyId: optionalId.allow(null),
 });
 
+/** Adoption par l'admin d'usine : la societe est la sienne, jamais choisie. */
+export const adoptNearbySchema = Joi.object({
+  label: shortText.optional().allow(null, ''),
+});
+
 export const createJetsonSchema = Joi.object({
   label: shortText.optional().allow(null, ''),
   companyId: optionalId.allow(null),
@@ -221,6 +234,12 @@ export const createJetsonSchema = Joi.object({
 export const allocateJetsonSchema = Joi.object({ companyId: id.allow(null).required() });
 
 export const bindJetsonSchema = Joi.object({ machineId: id.required() });
+
+/** Code d'appairage tel que recopie : casse, tiret et espaces toleres. */
+export const claimJetsonSchema = Joi.object({
+  code: Joi.string().trim().min(8).max(16).required(),
+  machineId: id.required(),
+});
 
 /** Le matricule est ABSENT : c'est l'identite du boitier, elle ne se renomme pas. */
 export const updateJetsonSchema = Joi.object({
@@ -340,6 +359,8 @@ const ruleLevelSchema = Joi.object({
   name: shortText.required(),
   level: Joi.number().integer().min(1).max(20).required(),
   delayMinutes: Joi.number().integer().min(0).max(10_080).required(),
+  maxAttempts: Joi.number().integer().min(1).max(10).optional(),
+  remindPrevious: Joi.boolean().optional(),
   channels: Joi.array().items(Joi.string().trim().max(32)).max(10).required(),
   userIds: Joi.array().items(id).max(100).required(),
 });
@@ -352,7 +373,9 @@ const ruleFields = {
   zone: shortText.optional().allow(null, ''),
   brand: shortText.optional().allow(null, ''),
   machineType: shortText.optional().allow(null, ''),
-  priority: Joi.string().valid('LOW', 'MEDIUM', 'HIGH', 'CRITICAL').optional(),
+  // `null` efface la priorite : sans cela, une regle qui en avait une la
+  // gardait pour toujours (le champ omis n'est pas modifie).
+  priority: Joi.string().valid('LOW', 'MEDIUM', 'HIGH', 'CRITICAL').optional().allow(null),
   isDefault: Joi.boolean().optional(),
   isActive: Joi.boolean().optional(),
   levels: Joi.array().items(ruleLevelSchema).max(20).optional(),
@@ -382,6 +405,8 @@ export const addLevelSchema = Joi.object({
   name: shortText.required(),
   level: Joi.number().integer().min(1).max(20).required(),
   delayMinutes: Joi.number().integer().min(0).max(10_080).required(),
+  maxAttempts: Joi.number().integer().min(1).max(10).optional(),
+  remindPrevious: Joi.boolean().optional(),
   channels: Joi.array().items(Joi.string().trim().max(32)).max(10).optional(),
   userIds: Joi.array().items(id).max(100).optional(),
 });
@@ -390,9 +415,17 @@ export const updateLevelSchema = Joi.object({
   name: shortText.optional(),
   level: Joi.number().integer().min(1).max(20).optional(),
   delayMinutes: Joi.number().integer().min(0).max(10_080).optional(),
+  maxAttempts: Joi.number().integer().min(1).max(10).optional(),
+  remindPrevious: Joi.boolean().optional(),
   channels: Joi.array().items(Joi.string().trim().max(32)).max(10).optional(),
   userIds: Joi.array().items(id).max(100).optional(),
 }).min(1);
+
+/** Jeton push Expo d'un appareil (`ExponentPushToken[...]`). */
+export const pushTokenSchema = Joi.object({
+  token: Joi.string().trim().max(255).required(),
+  platform: Joi.string().valid('android', 'ios', 'web').required(),
+});
 
 export const reinforcementSchema = Joi.object({
   ticketId: id.required(),

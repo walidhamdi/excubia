@@ -1,6 +1,7 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 
 import { PrismaService } from '../prisma/prisma.service';
+import { InvalidationBus } from '../redis/invalidation-bus';
 import { Baseline } from './window-features';
 
 /**
@@ -29,16 +30,38 @@ export class MlBaselineService {
    * Cache en memoire. La baseline est GELEE — elle ne change que lorsqu'un
    * humain en fige une nouvelle — donc la relire a chaque fenetre serait une
    * requete toutes les 10 s par machine pour une valeur constante.
+   *
+   * L'ABSENCE, elle, n'est gardee que `MISSING_TTL_MS` (EXCUBIA-21) : une
+   * baseline gelee hors de ce processus — script CLI, autre instance — doit
+   * etre vue sans redemarrage. Mise en cache pour toujours, une absence
+   * laissait la machine en BOOTSTRAP jusqu'au prochain deploiement.
    */
-  private readonly cache = new Map<string, Baseline | null>();
+  private static readonly MISSING_TTL_MS = 5 * 60_000;
+  private readonly cache = new Map<
+    string,
+    { baseline: Baseline | null; expiresAt: number }
+  >();
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    // Optionnel : les tests unitaires construisent le service sans module.
+    @Optional() private readonly bus?: InvalidationBus,
+  ) {
+    // Une baseline gelee sur un AUTRE replica (ou par le script CLI via
+    // l'API) doit etre vue tout de suite par le processus qui score, et non
+    // apres l'expiration de l'absence mise en cache (MISSING_TTL_MS).
+    bus?.on('ml-baseline', ({ machineId }) => this.invalidate(machineId as string));
+  }
 
   /** `null` = cette machine n'est pas scorable. Ce n'est pas une erreur. */
-  async forMachine(machineId: string, modelVersion: string): Promise<Baseline | null> {
+  async forMachine(
+    machineId: string,
+    modelVersion: string,
+  ): Promise<Baseline | null> {
     const key = `${machineId}|${modelVersion}`;
     const cached = this.cache.get(key);
-    if (cached !== undefined) return cached;
+    if (cached !== undefined && cached.expiresAt > Date.now())
+      return cached.baseline;
 
     const row = await this.prisma.mlBaseline.findUnique({
       where: {
@@ -65,7 +88,13 @@ export class MlBaselineService {
           `d'amorcage.`,
       );
     }
-    this.cache.set(key, baseline);
+    this.cache.set(key, {
+      baseline,
+      expiresAt:
+        baseline === null
+          ? Date.now() + MlBaselineService.MISSING_TTL_MS
+          : Number.POSITIVE_INFINITY,
+    });
     return baseline;
   }
 
@@ -93,9 +122,39 @@ export class MlBaselineService {
     machineId: string,
     modelVersion: string,
     opts: { minWindows?: number; minDays?: number } = {},
-  ): Promise<{ frozen: boolean; reason?: string; mean?: number; std?: number }> {
+  ): Promise<{
+    frozen: boolean;
+    alreadyFrozen?: boolean;
+    reason?: string;
+    mean?: number;
+    std?: number;
+  }> {
     const minWindows = opts.minWindows ?? 5_000;
     const minDays = opts.minDays ?? 7;
+
+    // Une baseline gelee NE SE REMPLACE PAS (l'upsert ci-dessous a un `update`
+    // vide). Sans ce contrôle, un second appel recalculait mean/std, les
+    // renvoyait avec `frozen: true`… et n'ecrivait rien : l'appelant croyait
+    // avoir fige des valeurs qui n'existent nulle part (EXCUBIA-21).
+    const existing = await this.prisma.mlBaseline.findUnique({
+      where: {
+        machineId_sensorType_modelVersion: {
+          machineId,
+          sensorType: 'CURRENT',
+          modelVersion,
+        },
+      },
+      select: { mean: true, std: true, frozenAt: true },
+    });
+    if (existing) {
+      return {
+        frozen: false,
+        alreadyFrozen: true,
+        reason: `baseline deja gelee le ${existing.frozenAt.toISOString()} — elle ne se remplace pas`,
+        mean: existing.mean,
+        std: existing.std,
+      };
+    }
 
     const rows = await this.prisma.mlWindowScore.findMany({
       where: { machineId, sensorType: 'CURRENT' },
@@ -104,7 +163,10 @@ export class MlBaselineService {
     });
 
     if (rows.length < minWindows) {
-      return { frozen: false, reason: `${rows.length} fenetres < ${minWindows}` };
+      return {
+        frozen: false,
+        reason: `${rows.length} fenetres < ${minWindows}`,
+      };
     }
 
     const from = rows[0].windowStart;
@@ -161,7 +223,9 @@ export class MlBaselineService {
       update: {},
     });
 
-    this.cache.delete(`${machineId}|${modelVersion}`);
+    // Diffuse : vide ce processus ET celui qui score, s'il est ailleurs.
+    if (this.bus) await this.bus.publish('ml-baseline', { machineId });
+    else this.cache.delete(`${machineId}|${modelVersion}`);
     this.logger.log(
       `baseline gelee pour ${machineId} @ ${modelVersion} : ` +
         `mean=${mean.toFixed(6)} std=${std.toFixed(6)} sur ${rows.length} fenetres`,

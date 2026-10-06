@@ -7,7 +7,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
-import { PrismaService } from '../prisma/prisma.service';
+import { PrincipalService } from './principal.service';
 import { IS_PUBLIC_KEY } from './public.decorator';
 import { verifyOptions } from './jwt-options';
 import type { AppConfig } from '../config/configuration';
@@ -23,10 +23,14 @@ const BEARER_PREFIX = 'Bearer ';
  * unauthenticated; the default had to flip from "open" to "closed", which is
  * why the opt-out is explicit and enumerable.
  *
- * The principal is RELOADED FROM THE DATABASE on every request rather than
- * trusted from the token body. A token stays valid for JWT_EXPIRES_IN (24h by
- * default), so without a reload a demoted, re-tenanted or deactivated user
- * would keep their old privileges for up to a day.
+ * The principal is RELOADED on every request rather than trusted from the
+ * token body. A token stays valid for JWT_ACCESS_EXPIRES_IN, so without a
+ * reload a demoted, re-tenanted or deactivated user would keep their old
+ * privileges until it expires.
+ *
+ * The reload goes through `PrincipalService`, a cache invalidated on write:
+ * every API write to a user or a role drops the cached entry, so the next
+ * request still sees the change. See that service for the contract.
  */
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
@@ -35,9 +39,7 @@ export class JwtAuthGuard implements CanActivate {
   constructor(
     private readonly reflector: Reflector,
     private readonly jwt: JwtService,
-    // The RAW Prisma client, deliberately: the tenant context does not exist
-    // yet at this point, and looking up the caller must never be scoped by it.
-    private readonly prisma: PrismaService,
+    private readonly principals: PrincipalService,
     config: ConfigService<AppConfig, true>,
   ) {
     // Options de verification PARTAGEES avec la signature et avec le handshake
@@ -75,32 +77,11 @@ export class JwtAuthGuard implements CanActivate {
     }
     if (!payload?.id) throw new UnauthorizedException('Token invalide');
 
-    // Le role est joint ICI : c'est ce qui rend l'effet immediat. Une
+    // Le role est joint au compte : c'est ce qui rend l'effet immediat. Une
     // permission retiree a un role vaut des la requete suivante de ses
     // porteurs — aucune reconnexion, et aucun droit perime ne survit dans un
     // jeton signe pour 15 minutes.
-    const loaded = await this.prisma.user.findUnique({
-      where: { id: payload.id },
-      select: {
-        id: true,
-        role: true,
-        companyId: true,
-        isActive: true,
-        roleId: true,
-        roleRef: { select: { id: true, name: true, permissions: true } },
-      },
-    });
-    const user = loaded && {
-      id: loaded.id,
-      role: loaded.role,
-      companyId: loaded.companyId,
-      isActive: loaded.isActive,
-      roleId: loaded.roleId,
-      roleName: loaded.roleRef?.name ?? null,
-      // Aucun role attribue = aucun droit. Un compte cree hors migration ne
-      // doit pas se retrouver tout-puissant par defaut.
-      permissions: loaded.roleRef?.permissions ?? [],
-    };
+    const user = await this.principals.load(payload.id);
     if (!user) throw new UnauthorizedException('Utilisateur inconnu');
     if (!user.isActive) throw new UnauthorizedException('Compte desactive');
 
@@ -114,6 +95,11 @@ export class JwtAuthGuard implements CanActivate {
     }
     if (user.role !== 'SUPER_ADMIN' && !user.companyId) {
       throw new UnauthorizedException('Compte sans societe rattachee');
+    }
+    // Societe desactivee : tous ses comptes perdent l'acces, a la requete
+    // suivante. Rien ne le verifiait avant.
+    if (user.companyId && !(await this.principals.isCompanyActive(user.companyId))) {
+      throw new UnauthorizedException('Societe desactivee');
     }
 
     request.user = user;

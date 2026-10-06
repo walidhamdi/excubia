@@ -1,4 +1,5 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { passThroughCache } from '../cache/cache.testing';
 
 import { MlMetricsController } from './ml-metrics.controller';
 import { MlMetricsService } from './ml-metrics.service';
@@ -43,14 +44,22 @@ const makeService = (episodeRows: any[] = []) => {
         prismaWhere.push(where);
         return Promise.resolve(0);
       },
+      findFirst: ({ where }: any) => {
+        prismaWhere.push(where);
+        return Promise.resolve(null);
+      },
     },
   };
 
-  const sidecar: any = { meta: async () => null };
+  const sidecar: any = {
+    meta: async () => null,
+    status: async () => ({ status: 'unreachable', error: 'ECONNREFUSED' }),
+    breaker: () => ({ open: false, openUntil: null, consecutiveFailures: 0 }),
+  };
   const config: any = { get: () => true };
 
   return {
-    service: new MlMetricsService(prisma, sidecar, config),
+    service: new MlMetricsService(prisma, sidecar, config, passThroughCache),
     bound,
     prismaWhere,
   };
@@ -208,6 +217,29 @@ describe('MlMetricsService — honnetete de la reponse', () => {
 
     expect(result.sidecarReachable).toBe(false);
     expect(result.model).toBeNull();
+  });
+});
+
+describe('MlMetricsService.status', () => {
+  it('rend un sidecar injoignable sans lever, et un flux vide', async () => {
+    const { service } = makeService();
+    const result = await service.status(superAdmin);
+
+    expect(result.sidecar.status).toBe('unreachable');
+    expect(result.breaker.open).toBe(false);
+    expect(result.lastScoredWindowAt).toBeNull();
+    expect(result.unscoredWindows).toEqual({ count: 0, sinceMinutes: 15 });
+  });
+
+  // Une fenetre d'amorcage n'a pas de score PAR CONSTRUCTION : la compter
+  // afficherait une panne sur toute machine qui n'a pas encore de baseline.
+  it('exclut les fenetres BOOTSTRAP du compte des fenetres sans score', async () => {
+    const { service, prismaWhere } = makeService();
+    await service.status(superAdmin, 'company-b');
+
+    const unscored = prismaWhere.find((w) => w.anomalyScore === null);
+    expect(unscored.mode).toEqual({ not: 'BOOTSTRAP' });
+    expect(unscored.companyId).toBe('company-b');
   });
 });
 

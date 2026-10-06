@@ -39,6 +39,49 @@ export interface SidecarMeta {
 }
 
 /**
+ * Lie ? Repond ? — la reponse de `status()`, pour la page Sante systeme.
+ *
+ * - `not_configured` : aucune URL, rien a joindre.
+ * - `unreachable` : `/health` n'a pas repondu du tout (refus, DNS, delai).
+ * - `model_unavailable` : le sidecar repond mais son `/health` dit 503.
+ * - `not_answering` : `/health` OK, mais un score de test echoue.
+ * - `ok` : le score de test est revenu.
+ */
+export type SidecarLinkStatus =
+  | 'not_configured'
+  | 'unreachable'
+  | 'model_unavailable'
+  | 'not_answering'
+  | 'ok';
+
+export interface SidecarStatus {
+  status: SidecarLinkStatus;
+  url: string;
+  modelVersion: string | null;
+  /** Aller-retour du score de test, en ms — null s'il n'a pas abouti. */
+  probeLatencyMs: number | null;
+  /** Ce que le sidecar ou le reseau a dit de l'echec, tel quel. */
+  error: string | null;
+  checkedAt: string;
+}
+
+export interface SidecarBreaker {
+  open: boolean;
+  openUntil: string | null;
+  consecutiveFailures: number;
+}
+
+/**
+ * Fenetre de test du score : une machine a l'arret, exactement sur sa
+ * baseline. Ce qu'elle rend n'a aucune importance — seul compte qu'un score
+ * revienne. Le vecteur est construit sur `FEATURE_COLUMNS`, donc un renommage
+ * de feature casse la compilation ici aussi.
+ */
+const PROBE_FEATURES: FeatureVector = Object.fromEntries(
+  FEATURE_COLUMNS.map((c) => [c, 0]),
+) as FeatureVector;
+
+/**
  * Le client du sidecar de scoring.
  *
  * `fetch` global nu et `AbortController`, copie du style maison — voir
@@ -158,6 +201,94 @@ export class MlSidecarClient {
     }
   }
 
+  /**
+   * Lie ? Repond ? — ne LEVE jamais et ne touche PAS au disjoncteur, pour la
+   * meme raison que `meta()` : la page Sante systeme sonde toutes les 10 s,
+   * elle ne doit pas pouvoir mettre le scoring reel en pause.
+   *
+   * `/health` seul ne suffit pas : il dit que le modele est CHARGE, pas qu'il
+   * SCORE. Le score de test prouve le chemin complet.
+   */
+  async status(): Promise<SidecarStatus> {
+    const base = {
+      url: this.baseUrl,
+      modelVersion: null as string | null,
+      probeLatencyMs: null as number | null,
+      error: null as string | null,
+      checkedAt: new Date().toISOString(),
+    };
+    if (!this.baseUrl) return { ...base, status: 'not_configured' };
+
+    let health: { model_version?: unknown; error?: unknown } = {};
+    let healthStatus: number;
+    try {
+      const response = await this.timed(`${this.baseUrl}/health`, {});
+      healthStatus = response.status;
+      health = ((await response.json().catch(() => ({}))) ?? {}) as typeof health;
+    } catch (error) {
+      return { ...base, status: 'unreachable', error: describe(error) };
+    }
+
+    const modelVersion =
+      typeof health.model_version === 'string' ? health.model_version : null;
+    if (healthStatus < 200 || healthStatus >= 300) {
+      return {
+        ...base,
+        status: 'model_unavailable',
+        modelVersion,
+        error:
+          typeof health.error === 'string' ? health.error : `HTTP ${healthStatus}`,
+      };
+    }
+
+    const started = Date.now();
+    try {
+      const response = await this.timed(`${this.baseUrl}/v1/score`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(PROBE_FEATURES),
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => null)) as { detail?: unknown } | null;
+        const detail = typeof body?.detail === 'string' ? ` — ${body.detail}` : '';
+        throw new Error(`HTTP ${response.status}${detail}`);
+      }
+      const body = (await response.json()) as Partial<ScoreResponse>;
+      if (typeof body.anomaly_score !== 'number') {
+        throw new Error('reponse sans anomaly_score');
+      }
+      return {
+        ...base,
+        status: 'ok',
+        modelVersion: body.model_version ?? modelVersion,
+        probeLatencyMs: Date.now() - started,
+      };
+    } catch (error) {
+      return { ...base, status: 'not_answering', modelVersion, error: describe(error) };
+    }
+  }
+
+  /** L'etat du disjoncteur du chemin de scoring, en lecture seule. */
+  breaker(): SidecarBreaker {
+    const open = Date.now() < this.openUntil;
+    return {
+      open,
+      openUntil: open ? new Date(this.openUntil).toISOString() : null,
+      consecutiveFailures: this.consecutiveFailures,
+    };
+  }
+
+  /** `fetch` borne par `timeoutMs`, sans rien compter. */
+  private async timed(url: string, init: RequestInit): Promise<Response> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    try {
+      return await fetch(url, { ...init, signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   /** La version servie, pour l'estampiller sur chaque ligne de score. */
   async modelVersion(): Promise<string | null> {
     return (await this.meta())?.model_version ?? null;
@@ -185,4 +316,14 @@ export class MlSidecarClient {
       );
     }
   }
+}
+
+function describe(error: unknown): string {
+  if (error instanceof Error) {
+    if (error.name === 'AbortError') return 'delai depasse';
+    // `fetch` de Node enveloppe la vraie cause (ECONNREFUSED, ENOTFOUND...).
+    const cause = (error as { cause?: { code?: unknown } }).cause;
+    return typeof cause?.code === 'string' ? cause.code : error.message;
+  }
+  return String(error);
 }

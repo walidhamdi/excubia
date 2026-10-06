@@ -71,9 +71,7 @@ const SCOPED_MODELS: Record<string, ScopeRule> = {
     parent: { field: 'levelId', delegate: 'escalationLevel' },
   },
   EscalationNotification: { where: viaTicket },
-  DowntimeAlert: { where: viaTicket },
   ReinforcementRequest: { where: viaTicket },
-  DowntimeThreshold: { where: byCompany, stampCompany: true },
 
   // Societe OU plateforme : on lit les siennes et les partagees, on n'ecrit
   // que les siennes.

@@ -74,6 +74,17 @@ export class JetsonHeartbeatService {
       // ce couple qui basculera ensemble si le silence s'installe.
       this.liveness.touch(jetson.id, jetson.machine?.id ?? null);
 
+      // Retour en ligne : pousse a la Flotte, lie ou non. Une fois par front —
+      // apres l'ecriture de `lastHeartbeatAt`, pour que la relecture concorde.
+      if (this.liveness.claimOnlineAnnouncement(jetson.id)) {
+        this.wsGateway.emitJetsonPresence(jetson.companyId, {
+          id: jetson.id,
+          matricule: jetson.matricule,
+          online: true,
+          lastSignalAt: new Date().toISOString(),
+        });
+      }
+
       // LE BOITIER REPARLE. Necessaire parce qu'il n'existe AUCUN evenement de
       // retour en ligne : `LivenessRegistry` detecte le front descendant mais
       // pas le montant. Une trame capteur refermerait la periode de perte de

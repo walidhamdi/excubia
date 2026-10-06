@@ -8,6 +8,15 @@ import { companyIdScope } from '../auth/company-read-scope';
 import { resolveCompanyFilter } from '../auth/company-scope';
 import { MlSidecarClient } from '../ml/ml-sidecar.client';
 import { TENANT_PRISMA, type TenantPrisma } from '../prisma/tenant-prisma';
+import { CacheService } from '../cache/cache.service';
+import { bucketTime, cacheKey, readScopeKey } from '../cache/cache-key';
+
+/**
+ * `accuracy` enchaine quatre agregations SQL et un appel au sidecar. Le
+ * tableau de bord le recharge a chaque affichage : une minute de fraicheur
+ * suffit a un indicateur de sante du modele.
+ */
+const ACCURACY_TTL_SEC = 60;
 
 export interface MlMetricsQuery {
   from: Date;
@@ -15,6 +24,9 @@ export interface MlMetricsQuery {
   machineId?: string;
   companyId?: string;
 }
+
+/** Fenetres sans score comptees par `status()` : les 15 dernieres minutes. */
+const UNSCORED_WINDOW_MS = 15 * 60_000;
 
 /** Combien de tranches dans l'histogramme des scores. */
 const HISTOGRAM_BUCKETS = 20;
@@ -73,7 +85,7 @@ interface EpisodeRow {
  * Ce service rend donc trois familles de chiffres, et NOMME ce qu'elles valent :
  *
  *   1. CALIBRATION — taux d'alerte observe contre le budget de conception
- *      (`1 - alert_quantile`, soit 1 %). Toujours calculable, sans etiquette.
+ *      (`1 - alert_quantile`, soit 0,1 % a p99.9). Toujours calculable, sans etiquette.
  *   2. DISTRIBUTION — percentiles et histogramme des scores, contre le seuil.
  *   3. EPISODES ETIQUETES — rappel sur les `ValidationRequest` que des humains
  *      ont tranchees. Voir la mise en garde de `episodes()`.
@@ -87,12 +99,25 @@ export class MlMetricsService {
     @Inject(TENANT_PRISMA) private readonly prisma: TenantPrisma,
     private readonly sidecar: MlSidecarClient,
     config: ConfigService,
+    private readonly cache: CacheService,
   ) {
     this.enabled = config.get<boolean>('ml.enabled') ?? false;
     this.mode = config.get<MlScoringMode>('ml.mode') ?? 'shadow';
   }
 
   async accuracy(query: MlMetricsQuery, user: AuthUser) {
+    return this.cache.wrap(
+      cacheKey('ml:accuracy', readScopeKey(user, query.companyId), {
+        from: bucketTime(query.from, ACCURACY_TTL_SEC),
+        to: bucketTime(query.to, ACCURACY_TTL_SEC),
+        machineId: query.machineId,
+      }),
+      ACCURACY_TTL_SEC,
+      () => this.loadAccuracy(query, user),
+    );
+  }
+
+  private async loadAccuracy(query: MlMetricsQuery, user: AuthUser) {
     const companyId = this.rawCompanyId(user, query.companyId);
     const meta = await this.sidecar.meta();
 
@@ -155,6 +180,53 @@ export class MlMetricsService {
    * resout la societe pour TOUS les roles, et on echoue ferme plutot que de
    * lancer une requete non filtree.
    */
+  /**
+   * Le modele IA est-il lie, et repond-il ? — pour la page Sante systeme.
+   *
+   * Trois sources, parce qu'aucune ne suffit seule :
+   *   - le sidecar lui-meme (`/health` + un score de test), MAINTENANT ;
+   *   - le disjoncteur du chemin de scoring : ouvert = scoring reel en pause ;
+   *   - le flux en base : le dernier score reel, et les fenetres ecrites SANS
+   *     score depuis 15 min — la trace d'une panne vue par le pipeline.
+   *
+   * Les fenetres `BOOTSTRAP` sont exclues du compte : elles n'ont pas de score
+   * par construction (aucune baseline gelee), pas a cause d'une panne.
+   */
+  async status(user: AuthUser, companyId?: string) {
+    const scope = companyIdScope(user, companyId);
+    const since = new Date(Date.now() - UNSCORED_WINDOW_MS);
+
+    const [sidecar, lastScored, unscoredRecent] = await Promise.all([
+      this.sidecar.status(),
+      this.prisma.mlWindowScore.findFirst({
+        where: { ...scope, anomalyScore: { not: null } },
+        orderBy: { windowEnd: 'desc' },
+        select: { windowEnd: true },
+      }),
+      this.prisma.mlWindowScore.count({
+        where: {
+          ...scope,
+          anomalyScore: null,
+          mode: { not: 'BOOTSTRAP' },
+          windowEnd: { gte: since },
+        },
+      }),
+    ]);
+
+    return {
+      /** Faux : le pipeline n'appelle pas le sidecar, quel que soit son etat. */
+      scoringEnabled: this.enabled,
+      mode: this.mode,
+      sidecar,
+      breaker: this.sidecar.breaker(),
+      lastScoredWindowAt: lastScored?.windowEnd.toISOString() ?? null,
+      unscoredWindows: {
+        count: unscoredRecent,
+        sinceMinutes: UNSCORED_WINDOW_MS / 60_000,
+      },
+    };
+  }
+
   private rawCompanyId(user: AuthUser, explicit?: string): string | null {
     // Leve 403 si un role tenant designe une societe etrangere.
     const scope = resolveCompanyFilter(user, explicit) as { companyId?: string };

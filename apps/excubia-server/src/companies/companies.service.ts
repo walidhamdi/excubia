@@ -7,6 +7,8 @@ import {
 } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
 import { TENANT_PRISMA, type TenantPrisma } from '../prisma/tenant-prisma';
+import { ensureCompanySystemRoles, findCompanySystemRole } from '../rbac/company-roles';
+import { PrincipalService } from '../auth/principal.service';
 
 const BCRYPT_COST = 10;
 
@@ -34,7 +36,10 @@ export interface CreateCompanyDto {
  */
 @Injectable()
 export class CompaniesService {
-  constructor(@Inject(TENANT_PRISMA) private prisma: TenantPrisma) {}
+  constructor(
+    @Inject(TENANT_PRISMA) private prisma: TenantPrisma,
+    private principals: PrincipalService,
+  ) {}
 
   findAll() {
     return this.prisma.company.findMany({
@@ -94,10 +99,11 @@ export class CompaniesService {
       // sans role n'a AUCUNE permission. Sans cette ligne, creer une societe
       // produisait un administrateur qui pouvait se connecter et ne rien
       // faire — un compte inerte, et un 403 sur chaque ecran.
-      const clientAdmin = await tx.accessRole.findUnique({
-        where: { slug: 'client_admin' },
-        select: { id: true },
-      });
+      //
+      // La societe recoit d'abord SES roles de base : ils lui appartiennent, et
+      // les modifier ne touchera jamais une autre societe.
+      await ensureCompanySystemRoles(tx, company.id);
+      const clientAdmin = await findCompanySystemRole(tx, company.id, 'client_admin');
       const admin = await tx.user.create({
         data: {
           name: dto.admin.name || dto.admin.email,
@@ -122,13 +128,17 @@ export class CompaniesService {
 
   async update(id: string, data: { name?: string; isActive?: boolean }) {
     await this.findOne(id);
-    return this.prisma.company.update({
+    const updated = await this.prisma.company.update({
       where: { id },
       // slug and enrollmentToken are intentionally not updatable here: the slug
       // is destined for MQTT topic ACLs and the token is held by deployed
       // Jetsons. Rotating the token is a separate, explicit action.
       data: { name: data.name, isActive: data.isActive },
     });
+    // A (de)activation takes effect on the next request of every account of
+    // this company, not when their cached principal expires.
+    await this.principals.invalidateCompany(id);
+    return updated;
   }
 
   /** Rotates the enrollment token — invalidates it for every Jetson holding it. */

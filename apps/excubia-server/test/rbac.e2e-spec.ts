@@ -10,7 +10,9 @@ import { PrismaClient } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
 import request from 'supertest';
 import { LoginAttemptRegistry } from '../src/auth/login-attempt.registry';
+import { PrincipalService } from '../src/auth/principal.service';
 import { SYSTEM_ROLES, PERMISSION_KEYS } from '../src/rbac/permissions.catalog';
+import { systemRoleId } from './role-fixtures';
 
 const TEST_DATABASE_URL = process.env.DATABASE_URL_TEST;
 const describeWithDb = TEST_DATABASE_URL ? describe : describe.skip;
@@ -30,8 +32,14 @@ describeWithDb('RBAC v2 (e2e)', () => {
   };
   const auth = (t: string) => ({ Authorization: `Bearer ${t}` });
 
+  /** Le role de base `slug` DE LA SOCIETE (chaque societe a sa copie). */
+  const sys = async (slug: string, companyId: string | null) =>
+    prisma.accessRole.findUniqueOrThrow({
+      where: { id: await systemRoleId(prisma, companyId, slug) },
+    });
+
   const makeUser = async (email: string, slug: string, companyId: string | null) => {
-    const role = await prisma.accessRole.findUnique({ where: { slug } });
+    const role = await sys(slug, companyId);
     const u = await prisma.user.create({
       data: {
         name: email, email,
@@ -75,7 +83,7 @@ describeWithDb('RBAC v2 (e2e)', () => {
   }, 180_000);
 
   afterAll(async () => { await app?.close(); await prisma?.$disconnect(); });
-  beforeEach(() => { app.get(LoginAttemptRegistry).reset(); });
+  beforeEach(async () => { await app.get(LoginAttemptRegistry).reset(); });
 
   // =========================================================================
   describe('ANTI-ESCALADE DE PRIVILÈGES', () => {
@@ -99,6 +107,8 @@ describeWithDb('RBAC v2 (e2e)', () => {
         },
       });
       await prisma.user.update({ where: { id: ids.adminA }, data: { roleId: limited.id } });
+      // Ecriture HORS API : c'est au test d'invalider, comme le fait l'API.
+      await app.get(PrincipalService).invalidateUser(ids.adminA);
 
       const res = await http.post('/roles').set(auth(tok.adminA))
         .send({ name: 'Trop puissant', permissions: ['machine:delete'] })
@@ -106,8 +116,9 @@ describeWithDb('RBAC v2 (e2e)', () => {
       expect(res.body.message).toMatch(/machine:delete/);
 
       // Remise en état pour la suite.
-      const clientAdmin = await prisma.accessRole.findUnique({ where: { slug: 'client_admin' } });
-      await prisma.user.update({ where: { id: ids.adminA }, data: { roleId: clientAdmin!.id } });
+      const clientAdmin = await sys('client_admin', ids.companyA);
+      await prisma.user.update({ where: { id: ids.adminA }, data: { roleId: clientAdmin.id } });
+      await app.get(PrincipalService).invalidateUser(ids.adminA);
     });
 
     it('un TECHNICIAN ne peut pas créer de rôle du tout', async () => {
@@ -136,33 +147,145 @@ describeWithDb('RBAC v2 (e2e)', () => {
       await prisma.user.update({ where: { id: rh }, data: { roleId: limited.id } });
       const rhToken = await login((await prisma.user.findUnique({ where: { id: rh } }))!.email);
 
-      const clientAdmin = await prisma.accessRole.findUnique({ where: { slug: 'client_admin' } });
+      const clientAdmin = await sys('client_admin', ids.companyA);
       const res = await http.post(`/roles/assign/${ids.techA}`).set(auth(rhToken))
-        .send({ roleId: clientAdmin!.id })
+        .send({ roleId: clientAdmin.id })
         .expect(403);
       expect(res.body.message).toMatch(/permission que vous n/i);
     });
 
     it('le rôle Super Admin ne s attribue jamais via l API', async () => {
-      const sa = await prisma.accessRole.findUnique({ where: { slug: 'super_admin' } });
+      const sa = await sys('super_admin', null);
       await http.post(`/roles/assign/${ids.adminA}`).set(auth(tok.superAdmin))
-        .send({ roleId: sa!.id })
+        .send({ roleId: sa.id })
+        .expect(403);
+    });
+  });
+
+  // =========================================================================
+  describe('RÔLES DE BASE — UNE COPIE PAR SOCIÉTÉ', () => {
+    const supervisor = (companyId: string) => sys('supervisor', companyId);
+    const defaults = SYSTEM_ROLES.find((r) => r.slug === 'supervisor')!.permissions;
+
+    afterAll(async () => {
+      for (const co of [ids.companyA, ids.companyB]) {
+        const role = await supervisor(co);
+        await prisma.accessRole.update({
+          where: { id: role.id },
+          data: { permissions: [...defaults], customized: false },
+        });
+      }
+    });
+
+    it('chaque société a ses propres lignes, et Super Admin reste seul global', async () => {
+      const a = await supervisor(ids.companyA);
+      const b = await supervisor(ids.companyB);
+      expect(a.id).not.toBe(b.id);
+      const global = await prisma.accessRole.findMany({ where: { companyId: null } });
+      expect(global.map((r) => r.slug)).toEqual(['super_admin']);
+    });
+
+    it('une société créée via l API reçoit ses rôles de base', async () => {
+      const res = await http.post('/companies').set(auth(tok.superAdmin))
+        .send({
+          name: `Usine C ${Date.now()}`,
+          admin: { name: 'Admin C', email: `admin-c-${Date.now()}@t.local`, password: PASSWORD },
+        })
+        .expect(201);
+      const roles = await prisma.accessRole.findMany({
+        where: { companyId: res.body.company.id, isSystem: true },
+      });
+      expect(roles.map((r) => r.slug).sort()).toEqual(
+        ['client_admin', 'controller', 'supervisor', 'technician'],
+      );
+      const admin = await prisma.user.findUnique({ where: { id: res.body.admin.id } });
+      expect(roles.find((r) => r.id === admin!.roleId)?.slug).toBe('client_admin');
+    });
+
+    it('modifier « Superviseur » chez A ne touche PAS B', async () => {
+      const a = await supervisor(ids.companyA);
+      const res = await http.put(`/roles/${a.id}`).set(auth(tok.superAdmin))
+        .send({ permissions: ['machine:read', 'zone:read'] })
+        .expect(200);
+      expect(res.body.customized).toBe(true);
+      const b = await supervisor(ids.companyB);
+      expect([...b.permissions].sort()).toEqual([...defaults].sort());
+      expect(b.customized).toBe(false);
+    });
+
+    it('un CLIENT_ADMIN modifie les rôles de base de SA société, pas ceux d une autre', async () => {
+      const a = await supervisor(ids.companyA);
+      await http.put(`/roles/${a.id}`).set(auth(tok.adminA))
+        .send({ permissions: ['machine:read', 'zone:read', 'ticket:read'] })
+        .expect(200);
+      const b = await supervisor(ids.companyB);
+      await http.put(`/roles/${b.id}`).set(auth(tok.adminA))
+        .send({ permissions: ['machine:read'] })
+        .expect(404);
+    });
+
+    it('un CLIENT_ADMIN n accorde pas, sur un rôle de base, ce qu il n a pas', async () => {
+      const a = await supervisor(ids.companyA);
+      const res = await http.put(`/roles/${a.id}`).set(auth(tok.adminA))
+        .send({ permissions: ['machine:read', 'company:create'] })
+        .expect(403);
+      expect(res.body.message).toMatch(/plateforme/i);
+    });
+
+    it('nom et portée d un rôle de base restent ceux du code', async () => {
+      const role = await supervisor(ids.companyA);
+      await http.put(`/roles/${role.id}`).set(auth(tok.superAdmin))
+        .send({ name: 'Chef', permissions: ['machine:read'] })
+        .expect(400);
+      await http.put(`/roles/${role.id}`).set(auth(tok.superAdmin))
+        .send({ scopeKind: 'ASSIGNED_ONLY' })
+        .expect(400);
+    });
+
+    it('les permissions personnalisées survivent à la resynchronisation', async () => {
+      const { RolesService } = require('../src/rbac/roles.service');
+      await app.get(RolesService).onModuleInit();
+      const a = await supervisor(ids.companyA);
+      expect([...a.permissions].sort()).toEqual(['machine:read', 'ticket:read', 'zone:read']);
+      expect(a.customized).toBe(true);
+    });
+
+    it('« Rétablir » ne concerne que la société visée', async () => {
+      const a = await supervisor(ids.companyA);
+      const b = await supervisor(ids.companyB);
+      await http.put(`/roles/${b.id}`).set(auth(tok.adminB))
+        .send({ permissions: ['machine:read'] })
+        .expect(200);
+      await http.post(`/roles/${a.id}/reset`).set(auth(tok.adminB)).expect(404);
+      await http.post(`/roles/${a.id}/reset`).set(auth(tok.adminA)).expect(201);
+      const afterA = await supervisor(ids.companyA);
+      const afterB = await supervisor(ids.companyB);
+      expect([...afterA.permissions].sort()).toEqual([...defaults].sort());
+      expect(afterA.customized).toBe(false);
+      expect(afterB.permissions).toEqual(['machine:read']);
+      expect(afterB.customized).toBe(true);
+    });
+
+    it('le rôle de base d une autre société ne s attribue pas', async () => {
+      const techB = await sys('technician', ids.companyB);
+      await http.post(`/roles/assign/${ids.techA}`).set(auth(tok.superAdmin))
+        .send({ roleId: techB.id })
         .expect(403);
     });
   });
 
   // =========================================================================
   describe('ANTI-LOCKOUT', () => {
-    it('un rôle système ne peut être ni modifié ni supprimé', async () => {
-      const sa = await prisma.accessRole.findUnique({ where: { slug: 'super_admin' } });
-      await http.put(`/roles/${sa!.id}`).set(auth(tok.superAdmin))
+    it('le rôle Super Admin ne peut être ni modifié ni supprimé', async () => {
+      const sa = await sys('super_admin', null);
+      await http.put(`/roles/${sa.id}`).set(auth(tok.superAdmin))
         .send({ permissions: ['machine:read'] })
         .expect(403);
-      await http.delete(`/roles/${sa!.id}`).set(auth(tok.superAdmin)).expect(403);
+      await http.delete(`/roles/${sa.id}`).set(auth(tok.superAdmin)).expect(403);
 
       // Ses permissions sont intactes.
-      const after = await prisma.accessRole.findUnique({ where: { slug: 'super_admin' } });
-      expect(after!.permissions).toHaveLength(PERMISSION_KEYS.length);
+      const after = await sys('super_admin', null);
+      expect(after.permissions).toHaveLength(PERMISSION_KEYS.length);
     });
 
     it('on ne peut pas se retirer « role:manage » à soi-même', async () => {
@@ -208,9 +331,9 @@ describeWithDb('RBAC v2 (e2e)', () => {
     });
 
     it('on ne peut pas changer son PROPRE rôle', async () => {
-      const tech = await prisma.accessRole.findUnique({ where: { slug: 'technician' } });
+      const tech = await sys('technician', ids.companyA);
       const res = await http.post(`/roles/assign/${ids.adminA}`).set(auth(tok.adminA))
-        .send({ roleId: tech!.id })
+        .send({ roleId: tech.id })
         .expect(403);
       expect(res.body.message).toMatch(/votre propre r/i);
     });
@@ -229,9 +352,9 @@ describeWithDb('RBAC v2 (e2e)', () => {
       expect(res.body.message).toMatch(/1 personne/);
 
       // Réassigner libère la suppression.
-      const tech = await prisma.accessRole.findUnique({ where: { slug: 'technician' } });
+      const tech = await sys('technician', ids.companyA);
       await http.post(`/roles/assign/${ids.techA}`).set(auth(tok.adminA))
-        .send({ roleId: tech!.id }).expect(201);
+        .send({ roleId: tech.id }).expect(201);
       await http.delete(`/roles/${role.id}`).set(auth(tok.adminA)).expect(200);
     });
   });
@@ -289,27 +412,28 @@ describeWithDb('RBAC v2 (e2e)', () => {
       await http.delete(`/roles/${role.id}`).set(auth(tok.adminB)).expect(404);
     });
 
-    it('les rôles SYSTÈME sont visibles par tout le monde', async () => {
+    it('une société ne voit que SES rôles de base (et jamais Super Admin)', async () => {
       const listB = await http.get('/roles').set(auth(tok.adminB)).expect(200);
-      const systemNames = listB.body.filter((r: { isSystem: boolean }) => r.isSystem);
-      expect(systemNames).toHaveLength(SYSTEM_ROLES.length);
+      const system = listB.body.filter((r: { isSystem: boolean }) => r.isSystem);
+      expect(system).toHaveLength(SYSTEM_ROLES.length - 1);
+      expect(system.every((r: { companyId: string }) => r.companyId === ids.companyB)).toBe(true);
     });
 
     it('on ne peut pas assigner à quelqu un d une autre société', async () => {
-      const role = await prisma.accessRole.findUnique({ where: { slug: 'technician' } });
+      const role = await sys('technician', ids.companyB);
       await http.post(`/roles/assign/${ids.techA}`).set(auth(tok.adminB))
-        .send({ roleId: role!.id })
+        .send({ roleId: role.id })
         .expect(404);
     });
   });
 
   // =========================================================================
   describe('ÉQUIVALENCE — les 5 rôles système reproduisent l existant', () => {
-    it('SUPER_ADMIN a les 59 permissions, CLIENT_ADMIN les 49 société', async () => {
-      const sa = await prisma.accessRole.findUnique({ where: { slug: 'super_admin' } });
-      const ca = await prisma.accessRole.findUnique({ where: { slug: 'client_admin' } });
-      expect(sa!.permissions).toHaveLength(PERMISSION_KEYS.length);
-      expect(ca!.permissions.some((p) => p.startsWith('company:'))).toBe(false);
+    it('SUPER_ADMIN a toutes les permissions du catalogue, CLIENT_ADMIN aucune company:*', async () => {
+      const sa = await sys('super_admin', null);
+      const ca = await sys('client_admin', ids.companyA);
+      expect(sa.permissions).toHaveLength(PERMISSION_KEYS.length);
+      expect(ca.permissions.some((p) => p.startsWith('company:'))).toBe(false);
     });
 
     it('un CLIENT_ADMIN passe sur ses routes, un TECHNICIAN est refusé sur les mêmes', async () => {
@@ -356,9 +480,9 @@ describeWithDb('RBAC v2 (e2e)', () => {
       expect((update.after as { permissions: string[] }).permissions).toContain('zone:read');
 
       // Remise en état.
-      const tech = await prisma.accessRole.findUnique({ where: { slug: 'technician' } });
+      const tech = await sys('technician', ids.companyA);
       await http.post(`/roles/assign/${ids.techA}`).set(auth(tok.adminA))
-        .send({ roleId: tech!.id }).expect(201);
+        .send({ roleId: tech.id }).expect(201);
     });
 
     it('le journal est scopé par société', async () => {

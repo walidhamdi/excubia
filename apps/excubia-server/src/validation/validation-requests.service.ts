@@ -14,6 +14,7 @@ import { PushService } from './push.service';
 import { Prisma } from '@prisma/client';
 import type { AuthUser } from '../auth/auth-user';
 import type { FaultType, SensorType, ValidationKind, ValidationLabel } from '@prisma/client';
+import { QueueService } from '../queue/queue.service';
 
 /**
  * Duree de vie d'une demande.
@@ -86,6 +87,11 @@ export interface CreateRequestInput {
   detectedEventType: string;
   repairOrderId?: string | null;
   eventId?: string | null;
+  /**
+   * Destinataires imposes : les techniciens du niveau 1 de la regle
+   * d'escalade. Vide ou absent = repli MachineTechnician, puis admins.
+   */
+  targetUserIds?: string[];
 }
 
 @Injectable()
@@ -101,7 +107,25 @@ export class ValidationRequestsService {
     @Inject(forwardRef(() => EventsGateway))
     private readonly gateway: EventsGateway,
     private readonly push: PushService,
+    private readonly queue: QueueService,
   ) {}
+
+  /**
+   * Expiration des demandes sans reponse, chaque heure.
+   *
+   * AVEC BullMQ : travail periodique UNIQUE pour tout le cluster — un `@Cron`
+   * tournerait sur chaque replica. SANS : le `@Cron` ci-dessous, gate par
+   * `queue.enabled`, fait le travail sur ce seul processus, comme avant.
+   */
+  async onModuleInit() {
+    await this.queue.schedule('validation-expiry', () => this.expireStale(), { pattern: '0 0 * * * *' });
+  }
+
+  @Cron(CronExpression.EVERY_HOUR)
+  async onExpireStaleTick() {
+    if (this.queue.enabled) return;
+    await this.expireStale();
+  }
 
   // ==========================================================================
   // CREATION & ROUTAGE
@@ -123,7 +147,9 @@ export class ValidationRequestsService {
    * machines n'ont personne — c'est le vrai probleme a corriger.
    */
   async open(input: CreateRequestInput) {
-    const targets = await this.resolveTargets(input.machineId, input.companyId);
+    const targets = input.targetUserIds?.length
+      ? { userIds: input.targetUserIds, escalated: false, reason: 'escalation-l1' }
+      : await this.resolveTargets(input.machineId, input.companyId);
 
     // Regime a l'instant du snapshot.
     //
@@ -162,7 +188,7 @@ export class ValidationRequestsService {
           targets: {
             create: targets.userIds.map((userId) => ({
               userId,
-              reason: targets.escalated ? 'admin-fallback' : 'assigned',
+              reason: targets.reason,
             })),
           },
         },
@@ -226,7 +252,7 @@ export class ValidationRequestsService {
       select: { userId: true },
     });
     if (assigned.length > 0) {
-      return { userIds: assigned.map((a) => a.userId), escalated: false };
+      return { userIds: assigned.map((a) => a.userId), escalated: false, reason: 'assigned' };
     }
 
     // Aucun technicien : on remonte a ceux qui peuvent y remedier. Le filtre
@@ -240,7 +266,7 @@ export class ValidationRequestsService {
       },
       select: { id: true },
     });
-    return { userIds: admins.map((a) => a.id), escalated: true };
+    return { userIds: admins.map((a) => a.id), escalated: true, reason: 'admin-fallback' };
   }
 
   // ==========================================================================
@@ -478,7 +504,6 @@ export class ValidationRequestsService {
    * combien d'etiquettes on perd. Les effacer donnerait l'illusion d'un
    * systeme qui repond toujours.
    */
-  @Cron(CronExpression.EVERY_HOUR)
   async expireStale() {
     const { count } = await this.prisma.validationRequest.updateMany({
       where: { status: 'PENDING', expiresAt: { lt: new Date() } },

@@ -1,6 +1,7 @@
 import { ForbiddenException } from '@nestjs/common';
 import { AnalyticsService } from './analytics.service';
 import type { AuthUser } from '../auth/auth-user';
+import { passThroughCache } from '../cache/cache.testing';
 
 /**
  * Les comptages d'evenements des KPI passent par `$queryRaw`, qui CONTOURNE
@@ -22,7 +23,7 @@ describe('AnalyticsService.getKpis — cloisonnement de la requete brute', () =>
       repairOrder: { findMany: jest.fn().mockResolvedValue([]) },
       $queryRaw: jest.fn().mockResolvedValue([{ day: '2026-09-29', sensorType: 'CURRENT', count: BigInt(3) }]),
     };
-    return { prisma, service: new AnalyticsService(prisma as never) };
+    return { prisma, service: new AnalyticsService(prisma as never, passThroughCache) };
   };
 
   const clientAdmin = { id: 'u1', role: 'CLIENT_ADMIN', companyId: 'company-a' } as AuthUser;

@@ -11,6 +11,7 @@ import * as bcrypt from 'bcrypt';
 import request from 'supertest';
 import { LoginAttemptRegistry } from '../src/auth/login-attempt.registry';
 import { ValidationRequestsService } from '../src/validation/validation-requests.service';
+import { systemRoleId } from './role-fixtures';
 
 const URL = process.env.DATABASE_URL_TEST;
 const d = URL ? describe : describe.skip;
@@ -35,12 +36,11 @@ d('Demandes de validation (e2e)', () => {
   const auth = (t: string) => ({ Authorization: `Bearer ${t}` });
 
   const mkUser = async (email: string, slug: string, companyId: string) => {
-    const role = await prisma.accessRole.findUnique({ where: { slug } });
     const u = await prisma.user.create({
       data: {
         name: email, email, password: await bcrypt.hash(PASSWORD, 12),
         role: slug === 'client_admin' ? 'CLIENT_ADMIN' : 'TECHNICIAN',
-        companyId, roleId: role!.id,
+        companyId, roleId: await systemRoleId(prisma, companyId, slug),
       },
     });
     return u.id;
@@ -92,7 +92,7 @@ d('Demandes de validation (e2e)', () => {
 
   afterAll(async () => { await app?.close(); await prisma?.$disconnect(); });
   beforeEach(async () => {
-    app.get(LoginAttemptRegistry).reset();
+    await app.get(LoginAttemptRegistry).reset();
     await prisma.validationRequest.deleteMany({});
   });
 
@@ -154,6 +154,21 @@ d('Demandes de validation (e2e)', () => {
       await prisma.machineTechnician.delete({
         where: { machineId_userId: { machineId: ids.machineAssigned, userId: ids.techOther } },
       });
+    });
+
+    it("le niveau 1 de la regle d'escalade prime sur l'assignation machine", async () => {
+      const req = await service.open({
+        kind: 'FAULT_REAL',
+        machineId: ids.machineAssigned,
+        companyId: ids.companyA,
+        metric: 'CURRENT',
+        windowStart: new Date(),
+        detectedEventType: 'OVERCURRENT',
+        targetUserIds: [ids.techOther],
+      });
+      const targets = await prisma.validationTarget.findMany({ where: { requestId: req.id } });
+      expect(targets.map((t) => t.userId)).toEqual([ids.techOther]);
+      expect(targets[0].reason).toBe('escalation-l1');
     });
   });
 

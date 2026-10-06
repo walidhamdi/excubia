@@ -3,8 +3,9 @@ import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service';
 import { DetectedDevicesRegistry } from './detected-devices.registry';
 import { JETSON_OFFLINE_AFTER_MS } from './jetson-status';
-import { NOTIFICATIONS_ENABLED } from '../common/feature-flags';
+import { DEVICE_NOTIFICATIONS_ENABLED } from '../common/feature-flags';
 import { EventsGateway } from '../mqtt-gateway/events.gateway';
+import { QueueService } from '../queue/queue.service';
 
 /**
  * Jetson auto-onboarding — detection (SLICE 1).
@@ -46,9 +47,26 @@ export class DeviceDiscoveryService {
     private readonly prisma: PrismaService,
     private readonly gateway: EventsGateway,
     private readonly detected: DetectedDevicesRegistry,
+    private readonly queue: QueueService,
   ) {}
 
+  /**
+   * Sonde des boitiers du reseau, toutes les 30 s. Sur deux replicas, chaque boitier etait sonde deux fois.
+   *
+   * AVEC BullMQ : travail periodique UNIQUE pour tout le cluster — un `@Cron`
+   * tournerait sur chaque replica. SANS : le `@Cron` ci-dessous, gate par
+   * `queue.enabled`, fait le travail sur ce seul processus, comme avant.
+   */
+  async onModuleInit() {
+    await this.queue.schedule('device-discovery', () => this.discover(), { every: 30_000 });
+  }
+
   @Cron('*/30 * * * * *')
+  async onDiscoverTick() {
+    if (this.queue.enabled) return;
+    await this.discover();
+  }
+
   async discover() {
     if (this.probeIps.length > 0) {
       await Promise.all(this.probeIps.map((ip) => this.probe(ip)));
@@ -66,7 +84,7 @@ export class DeviceDiscoveryService {
     // aucun etat, la presence etant calculee a la lecture. Sans notifications,
     // il ne produirait qu'une ligne de journal toutes les 30 s par boitier
     // muet, dans le terminal de qui fait tourner le serveur.
-    if (!NOTIFICATIONS_ENABLED) return;
+    if (!DEVICE_NOTIFICATIONS_ENABLED) return;
 
     const cutoff = new Date(Date.now() - DeviceDiscoveryService.PRESENCE_STALE_MS);
     // Les boitiers vus recemment par la sonde ET silencieux depuis. Le
@@ -129,13 +147,14 @@ export class DeviceDiscoveryService {
     // Boitier NON CONFIGURE : rien en base. La sonde le fait exister a
     // l'ecran, pas dans l'inventaire — l'adoption seule persiste.
     if (!existing) {
-      const first = this.detected.remember(matricule, {
+      const first = await this.detected.remember(matricule, {
         label,
         ip,
         source: 'probe',
         sensors: Array.isArray(cfg.sensors) ? cfg.sensors.map(String) : [],
       });
       if (first) {
+        this.gateway.emitDetectedChanged();
         this.gateway.emitDeviceDetected({
           id: matricule,
           deviceId: matricule,

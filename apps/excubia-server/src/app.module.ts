@@ -11,7 +11,6 @@ import { ZonesModule } from './zones/zones.module';
 import { EventsModule } from './events/events.module';
 import { RepairOrdersModule } from './repair-orders/repair-orders.module';
 import { EscalationModule } from './escalation/escalation.module';
-import { NotificationsModule } from './notifications/notifications.module';
 import { AnalyticsModule } from './analytics/analytics.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { MqttGatewayModule } from './mqtt-gateway/mqtt-gateway.module';
@@ -38,6 +37,10 @@ import { MachineStateModule } from './machine-state/machine-state.module';
 import { StopReasonModule } from './stop-reason/stop-reason.module';
 import { DowntimeModule } from './downtime/downtime.module';
 import { MlMetricsModule } from './ml-metrics/ml-metrics.module';
+import { REDIS_CLIENT, RedisModule, type RedisClient } from './redis/redis.module';
+import { ResilientThrottlerStorage } from './redis/resilient-throttler.storage';
+import { CacheModule } from './cache/cache.module';
+import { QueueModule } from './queue/queue.module';
 
 @Module({
   imports: [
@@ -50,7 +53,14 @@ import { MlMetricsModule } from './ml-metrics/ml-metrics.module';
       validationOptions: { abortEarly: false },
     }),
     ScheduleModule.forRoot(),
-    // Plafond de debit GLOBAL, en memoire.
+    // Redis optionnel (REDIS_URL) : sans lui, cache et compteurs restent en
+    // memoire, par processus. Avec lui, les replicas les partagent.
+    RedisModule,
+    CacheModule,
+    // Files BullMQ, optionnelles (QUEUE_REDIS_URL) : sans elles, chaque
+    // travail s'execute en ligne, comme avant.
+    QueueModule,
+    // Plafond de debit GLOBAL, partage via Redis quand il est configure.
     //
     // Deux compartiments nommes, parce qu'ils ne protegent pas la meme chose :
     //   - `default` borne l'API metier. 300/min laisse largement passer un
@@ -64,10 +74,23 @@ import { MlMetricsModule } from './ml-metrics/ml-metrics.module';
     // DEBIT, la ou le verrou vise UNE cible. Une pulverisation (un essai sur
     // mille comptes) ne declenche aucun verrou par compte — seul le plafond
     // l'arrete.
-    ThrottlerModule.forRoot([
-      { name: 'default', ttl: 60_000, limit: 300 },
-      { name: 'auth', ttl: 60_000, limit: 60 },
-    ]),
+    //
+    // Stocke dans Redis s'il est configure : en memoire, chaque replica
+    // compterait seul et le plafond reel serait multiplie par leur nombre.
+    ThrottlerModule.forRootAsync({
+      inject: [REDIS_CLIENT],
+      useFactory: (redis: RedisClient) => ({
+        throttlers: [
+          { name: 'default', ttl: 60_000, limit: 300 },
+          // `@nestjs/throttler` v6 applique CHAQUE compartiment nomme a CHAQUE
+          // route. Pose a 60, `auth` bornait donc toute l'API a 60/min, pas
+          // seulement l'identification. Il est inerte par defaut (= `default`)
+          // et ne se resserre que la ou un `@Throttle({ auth })` le demande.
+          { name: 'auth', ttl: 60_000, limit: 300 },
+        ],
+        storage: new ResilientThrottlerStorage(redis),
+      }),
+    }),
     PrismaModule,
     CompaniesModule,
     ZonesModule,
@@ -75,7 +98,6 @@ import { MlMetricsModule } from './ml-metrics/ml-metrics.module';
     EventsModule,
     RepairOrdersModule,
     EscalationModule,
-    NotificationsModule,
     AnalyticsModule,
     MqttGatewayModule,
     UsersModule,
