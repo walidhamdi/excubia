@@ -1,7 +1,8 @@
 import { TestBed } from '@angular/core/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { provideMockStore } from '@ngrx/store/testing';
-import { of } from 'rxjs';
+import { Subject, of } from 'rxjs';
+import { RealtimeService } from '@core/realtime/realtime.service';
 import { selectPermissions } from '@core/state/auth/auth.selectors';
 import { selectActiveCompanyId } from '@core/state/tenant/tenant.selectors';
 import { NotificationService } from '@core/errors/notification.service';
@@ -44,11 +45,14 @@ describe('JetsonsStore', () => {
     dismissDetected: vi.fn(),
   };
 
+  let presence$: Subject<unknown>;
+
   const setup = (permissions: string[]) => {
     TestBed.configureTestingModule({
       providers: [
         JetsonsStore,
         { provide: JetsonsApi, useValue: api },
+        { provide: RealtimeService, useValue: { on: () => presence$.asObservable() } },
         { provide: NotificationService, useValue: { success: vi.fn(), error: vi.fn() } },
         provideMockStore({
           selectors: [
@@ -66,6 +70,7 @@ describe('JetsonsStore', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     TestBed.resetTestingModule();
+    presence$ = new Subject();
     api.list.mockReturnValue(
       of([
         jetson({ id: 'a', label: 'Presse', status: 'BOUND', online: true, machine: { id: 'm1', name: 'Sertisseuse', zone: null } }),
@@ -98,5 +103,36 @@ describe('JetsonsStore', () => {
     expect(await store.adopt({ matricule: 'new-1', label: null, companyId: null })).toBe(true);
     expect(store.detected()).toEqual([]);
     expect(api.list).toHaveBeenCalledTimes(2);
+  });
+
+  it('bascule la presence en temps reel sans relire la flotte', () => {
+    const store = setup(['jetson:read']);
+    presence$.next({ id: 'b', matricule: 'zz-99', online: true, lastSignalAt: '2026-10-05T10:00:00Z' });
+    expect(store.entityMap()['b']).toMatchObject({ online: true, lastSignalAt: '2026-10-05T10:00:00Z' });
+    expect(store.stats().online).toBe(2);
+
+    presence$.next({ id: 'a', matricule: 'm', online: false, lastSignalAt: null });
+    expect(store.stats().online).toBe(1);
+
+    expect(api.list).toHaveBeenCalledTimes(1);
+  });
+
+  it('relit la flotte quand un boitier inconnu se presente (enrolement par jeton)', () => {
+    vi.useFakeTimers();
+    try {
+      const store = setup(['jetson:read']);
+      api.list.mockReturnValue(of([jetson({ id: 'a' }), jetson({ id: 'b' }), jetson({ id: 'nouveau' })]));
+
+      // Une rafale de fronts pour des inconnus : une seule relecture.
+      presence$.next({ id: 'nouveau', matricule: 'x', online: true, lastSignalAt: null });
+      presence$.next({ id: 'nouveau', matricule: 'x', online: true, lastSignalAt: null });
+      expect(api.list).toHaveBeenCalledTimes(1);
+
+      vi.advanceTimersByTime(500);
+      expect(api.list).toHaveBeenCalledTimes(2);
+      expect(store.entities().map((j) => j.id)).toContain('nouveau');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -1,19 +1,10 @@
-import {
-  ChangeDetectionStrategy,
-  Component,
-  Injector,
-  afterNextRender,
-  computed,
-  effect,
-  inject,
-  untracked,
-} from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import { DatePipe, DecimalPipe } from '@angular/common';
 import { RouterLink } from '@angular/router';
-import { ButtonModule } from 'primeng/button';
 import { LiveMachinesStore } from '@core/realtime/live-machines.store';
 import { PermissionService } from '@core/permissions/permission.service';
-import { TourService } from '@core/tour/tour.service';
+import { TourButton, waitFor } from '@core/tour/tour-button';
+import { AuthFacade } from '@core/state/auth/auth.facade';
 import { sensorLabel } from '@domain/events/event.model';
 import { PageHeader } from '@shared/ui/page-header';
 import { StatCard } from '@shared/ui/stat-card';
@@ -27,7 +18,8 @@ import { buildDashboardTourSteps } from '../../dashboard-tour.steps';
 import { ANALYTICS_WINDOW_DAYS, DashboardStore } from '../../dashboard.store';
 
 const RECENT_EVENTS = 8;
-const DASHBOARD_TOUR_ID = 'dashboard';
+const ANALYTICS_WAIT_MS = 10_000;
+const ML_WAIT_MS = 4_000;
 
 /**
  * Tableau de bord — vue d'ensemble en temps reel.
@@ -44,7 +36,7 @@ const DASHBOARD_TOUR_ID = 'dashboard';
     DatePipe,
     DecimalPipe,
     RouterLink,
-    ButtonModule,
+    TourButton,
     PageHeader,
     StatCard,
     StatusTag,
@@ -153,29 +145,30 @@ const DASHBOARD_TOUR_ID = 'dashboard';
   `,
   template: `
     <app-page-header title="Tableau de bord" subtitle="Vue d'ensemble en temps réel">
-      <p-button
-        label="Visite guidée"
-        icon="pi pi-compass"
-        severity="secondary"
-        [outlined]="true"
-        size="small"
-        (onClick)="startTour()"
+      <app-tour-button
+        tourId="dashboard"
+        [steps]="tourSteps"
+        [ready]="live.loaded() || !!live.failure()"
+        [prepare]="prepareTour"
       />
     </app-page-header>
 
-    <div class="stats" data-tour="stats">
-      <app-stat-card label="Machines" [value]="machineCount()" />
+    <div class="stats">
+      <app-stat-card data-tour="stat-machines" label="Machines" [value]="machineCount()" />
       <app-stat-card
+        data-tour="stat-orders"
         label="Ordres ouverts"
         [value]="canReadOrders() ? (store.openOrders() ?? '—') : '—'"
         [tone]="(store.openOrders() ?? 0) > 0 ? 'warn' : 'neutral'"
       />
       <app-stat-card
+        data-tour="stat-events"
         label="Relevés récents"
         [value]="live.recentEvents().length"
         hint="reçus en direct"
       />
       <app-stat-card
+        data-tour="stat-errors"
         label="En défaut"
         [value]="errorCount()"
         [tone]="errorCount() > 0 ? 'danger' : 'neutral'"
@@ -194,6 +187,7 @@ const DASHBOARD_TOUR_ID = 'dashboard';
       <div class="machines" data-tour="machines">
         @for (card of cards(); track card.machine.id) {
           <app-machine-card
+            data-tour="machine-card"
             [machine]="card.machine"
             [current]="card.current()"
             [currentSeries]="card.currentSeries()"
@@ -271,11 +265,12 @@ const DASHBOARD_TOUR_ID = 'dashboard';
     </div>
 
     @if (canReadAnalytics()) {
-      <section data-tour="analytics">
-        <div class="section-title">
+      <section>
+        <div class="section-title" data-tour="analytics">
           <h2>Analytique — {{ windowDays }} derniers jours</h2>
         </div>
-        @defer (on viewport) {
+        <!-- La visite guidee demande l'analytique avant d'arriver jusqu'ici. -->
+        @defer (on viewport; when store.analyticsRequested()) {
           <app-dashboard-analytics
             [kpis]="store.kpis()"
             [ml]="store.ml()"
@@ -294,32 +289,35 @@ export class DashboardPage {
   protected readonly store = inject(DashboardStore);
   protected readonly live = inject(LiveMachinesStore);
   private readonly permissions = inject(PermissionService);
-  private readonly tour = inject(TourService);
   protected readonly canReadOrders = this.permissions.can('ticket:read');
   protected readonly canReadAnalytics = this.permissions.can('analytics:read');
   protected readonly windowDays = ANALYTICS_WINDOW_DAYS;
 
-  private readonly injector = inject(Injector);
-  private autoStartChecked = false;
+  private readonly auth = inject(AuthFacade);
+  protected readonly tourSteps = buildDashboardTourSteps;
 
   constructor() {
     this.live.ensureLoaded();
-
-    // Visite automatique apres connexion : attend que les cartes machines
-    // soient rendues (ou l'echec affiche), sinon l'etape "Parc" serait ecartee.
-    effect(() => {
-      const ready = this.live.loaded() || !!this.live.failure();
-      if (!ready || this.autoStartChecked) return;
-      this.autoStartChecked = true;
-      if (untracked(() => this.tour.consumeAutoStart(DASHBOARD_TOUR_ID))) {
-        afterNextRender(() => this.startTour(), { injector: this.injector });
-      }
-    });
   }
 
-  protected startTour(): void {
-    void this.tour.start(DASHBOARD_TOUR_ID, buildDashboardTourSteps());
-  }
+  /**
+   * L'analytique est differee (`@defer on viewport`) : sans elle, la visite
+   * sauterait tous ses indicateurs. On la demande donc d'abord, puis on attend
+   * que ses cartes soient rendues (ou son erreur affichee), dans une limite de
+   * temps : une API lente ne doit pas bloquer la visite.
+   */
+  protected readonly prepareTour = async (): Promise<void> => {
+    if (!this.canReadAnalytics()) return;
+    this.store.requestAnalytics();
+    await waitFor(
+      () => !!this.store.kpisFailure() || !!document.querySelector('[data-tour="kpi-downtime"]'),
+      ANALYTICS_WAIT_MS,
+    );
+    // Sante du modele : requete separee, reservee au SUPER_ADMIN.
+    if (this.auth.isSuperAdmin()) {
+      await waitFor(() => !!document.querySelector('[data-tour="ml-health"]'), ML_WAIT_MS);
+    }
+  };
 
   protected readonly machineCount = computed(() => this.live.machines().length);
   protected readonly errorCount = computed(() => this.live.stateCounts()['ERROR'] ?? 0);

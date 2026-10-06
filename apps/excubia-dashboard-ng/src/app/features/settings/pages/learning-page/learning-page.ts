@@ -21,8 +21,8 @@ const MODE_OPTIONS = LEARNING_MODES.map((mode) => ({
 
 /**
  * Apprentissage — par machine, parce que chaque machine a son propre
- * historique : observer (aucune alerte), faire valider (alertes soumises aux
- * techniciens), puis activer (seuils appliques, escalade declenchee).
+ * historique : observer (aucune alerte), puis activer (seuils appliques,
+ * escalade declenchee).
  */
 @Component({
   selector: 'app-learning-page',

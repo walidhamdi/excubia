@@ -94,7 +94,7 @@ import { PAGE_SIZES } from '../../repair-orders-query';
       </ng-template>
       <ng-template #body let-group let-expanded="expanded">
         <tr>
-          <td>
+          <td data-tour="ro-row-expand">
             <p-button
               [icon]="expanded ? 'pi pi-chevron-down' : 'pi pi-chevron-right'"
               [text]="true"
@@ -106,19 +106,19 @@ import { PAGE_SIZES } from '../../repair-orders-query';
               (onClick)="toggle.emit(group.machineId)"
             />
           </td>
-          <td>
+          <td data-tour="ro-row-machine">
             <div class="machine">{{ group.machineName }}</div>
             <div class="muted">{{ group.zone ?? '—' }}</div>
           </td>
-          <td>{{ group.count }}</td>
-          <td><app-status-tag kind="priority" [value]="group.highestPriority" /></td>
-          <td class="hide-sm">
+          <td data-tour="ro-row-count">{{ group.count }}</td>
+          <td data-tour="ro-row-priority"><app-status-tag kind="priority" [value]="group.highestPriority" /></td>
+          <td class="hide-sm" data-tour="ro-row-latest">
             @if (group.latestErrorCode) {
               <span class="code">#{{ group.latestErrorCode }}</span>
             }
             <div class="preview muted">{{ group.latestPreview ?? '—' }}</div>
           </td>
-          <td class="hide-sm muted">{{ group.latestCreatedAt | date: 'short' }}</td>
+          <td class="hide-sm muted" data-tour="ro-row-date">{{ group.latestCreatedAt | date: 'short' }}</td>
         </tr>
       </ng-template>
       <ng-template #expandedrow let-group>
@@ -174,6 +174,7 @@ import { PAGE_SIZES } from '../../repair-orders-query';
 
     @if (page(); as current) {
       <p-paginator
+        data-tour="ro-paginator"
         [first]="current.page * current.pageSize"
         [rows]="current.pageSize"
         [totalRecords]="current.totalGroups"

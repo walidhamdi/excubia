@@ -40,7 +40,7 @@ export interface KnowledgeFilterChange {
     }
   `,
   template: `
-    <div class="field">
+    <div class="field" data-tour="kb-filter-brand">
       <label for="kbFilterBrand">Marque</label>
       <p-select
         inputId="kbFilterBrand"
@@ -53,7 +53,7 @@ export interface KnowledgeFilterChange {
         styleClass="w-full"
       />
     </div>
-    <div class="field">
+    <div class="field" data-tour="kb-filter-type">
       <label for="kbFilterType">Modèle de machine</label>
       <p-select
         inputId="kbFilterType"
@@ -66,7 +66,7 @@ export interface KnowledgeFilterChange {
         styleClass="w-full"
       />
     </div>
-    <div class="field">
+    <div class="field" data-tour="kb-filter-code">
       <label for="kbFilterCode">Code erreur (exact)</label>
       <input
         pInputText
@@ -78,6 +78,7 @@ export interface KnowledgeFilterChange {
       />
     </div>
     <p-button
+      data-tour="kb-filter-reset"
       label="Réinitialiser"
       icon="pi pi-filter-slash"
       severity="secondary"

@@ -11,8 +11,10 @@ import { Store } from '@ngrx/store';
 import { selectActiveCompanyId } from '@core/state/tenant/tenant.selectors';
 import { rxMethod } from '@ngrx/signals/rxjs-interop';
 import { tapResponse } from '@ngrx/operators';
-import { catchError, forkJoin, of, pipe, switchMap, tap } from 'rxjs';
+import { catchError, debounceTime, filter, forkJoin, of, pipe, switchMap, tap } from 'rxjs';
 import { LiveMachinesStore } from '@core/realtime/live-machines.store';
+import { RealtimeService } from '@core/realtime/realtime.service';
+import type { JetsonPresenceDto } from '@domain/jetsons/jetsons.dto';
 import { NotificationService } from '@core/errors/notification.service';
 import { PermissionService } from '@core/permissions/permission.service';
 import { toApiFailure } from '@core/errors/http-failure.mapper';
@@ -180,6 +182,23 @@ export const MachineConfigStore = signalStore(
           }),
         ),
 
+        /**
+         * Un boitier inconnu de la liste vient de se signaler — typiquement
+         * enrole par jeton pendant que l'admin a l'onglet ouvert. On ne relit
+         * que si la machine attend un boitier : c'est le seul cas ou le
+         * selecteur d'affectation est a l'ecran.
+         */
+        watchNewJetsons: rxMethod<JetsonPresenceDto>(
+          pipe(
+            filter(
+              ({ id }) =>
+                store.health()?.kind === 'no-jetson' && !store.available().some((jetson) => jetson.id === id),
+            ),
+            debounceTime(500),
+            tap(() => loadJetson({ id: machineId(), companyId: store.machine()?.companyId ?? null })),
+          ),
+        ),
+
         /** Premiere ouverture d'un onglet : chargement de ses donnees, une fois. */
         activate(tab: ConfigTab): void {
           const id = store.machineId();
@@ -210,6 +229,10 @@ export const MachineConfigStore = signalStore(
 
         async bindJetson(jetsonId: string): Promise<boolean> {
           return mutate(api.bindJetson(jetsonId, machineId()), reloadJetson, 'Boîtier affecté.');
+        },
+
+        async claimJetson(code: string): Promise<boolean> {
+          return mutate(api.claimJetson(code, machineId()), reloadJetson, 'Boîtier lié par code d’appairage.');
         },
 
         async unbindJetson(jetsonId: string): Promise<boolean> {
@@ -248,6 +271,7 @@ export const MachineConfigStore = signalStore(
     onInit(store) {
       // Zones et personnel suivent la societe pilotee, comme sur la liste.
       store.loadReferences(inject(Store).select(selectActiveCompanyId));
+      store.watchNewJetsons(inject(RealtimeService).on<JetsonPresenceDto>('jetson:presence'));
     },
   }),
 );

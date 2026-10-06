@@ -156,7 +156,7 @@ const levelOf = (reading: LatestReading | null, t: { warn: number; danger: numbe
             {{ jetsonText() }}
           </div>
         </div>
-        <div class="tags">
+        <div class="tags" data-tour="machine-state">
           @if (m.state) {
             <app-status-tag kind="state" [value]="m.state.category" />
           } @else {
@@ -172,7 +172,7 @@ const levelOf = (reading: LatestReading | null, t: { warn: number; danger: numbe
         </div>
       </div>
 
-      <div class="metric">
+      <div class="metric" data-tour="machine-current">
         <span>Courant</span>
         <span class="value" [class]="currentLevel()">
           {{ current() === null ? '—' : (current()!.value | number: '1.1-1') + ' A' }}
@@ -184,7 +184,7 @@ const levelOf = (reading: LatestReading | null, t: { warn: number; danger: numbe
           label="Tendance du courant"
         />
       </div>
-      <div class="metric">
+      <div class="metric" data-tour="machine-vibration">
         <span>Vibration</span>
         <span class="value" [class]="vibrationLevel()">
           {{ vibration() === null ? '—' : (vibration()!.value | number: '1.2-2') }}

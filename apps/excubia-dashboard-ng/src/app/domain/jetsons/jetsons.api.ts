@@ -1,5 +1,5 @@
 import { Injectable, inject } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable, map } from 'rxjs';
 import { tenantScoped } from '@core/http/http-context';
 import type {
@@ -54,12 +54,37 @@ export class JetsonsApi {
       .pipe(map((dtos) => dtos.map(toDetectedJetson)));
   }
 
+  /** Detectes du reseau de l'admin d'usine (sans code d'appairage). */
+  detectedNearby(): Observable<readonly DetectedJetson[]> {
+    return this.http
+      .get<readonly DetectedJetsonDto[]>('/jetsons/detected/nearby')
+      .pipe(map((dtos) => dtos.map(toDetectedJetson)));
+  }
+
+  /** Adoption par l'admin d'usine : toujours dans SA societe. */
+  adoptNearby(matricule: string, label: string | null): Observable<Jetson> {
+    return this.http
+      .post<JetsonDto>(`/jetsons/detected/${encodeURIComponent(matricule)}/adopt`, { label: label ?? '' })
+      .pipe(map(toJetson));
+  }
+
   declare(command: DeclareJetsonCommand): Observable<Jetson> {
     return this.http.post<JetsonDto>('/jetsons', toDeclareBody(command)).pipe(map(toJetson));
   }
 
   adopt(command: AdoptJetsonCommand): Observable<Jetson> {
     return this.http.post<JetsonDto>('/jetsons/adopt', toAdoptBody(command)).pipe(map(toJetson));
+  }
+
+  /**
+   * Jeton d'enrolement de la societe (enrolement automatique des boitiers).
+   * `companyId` n'est lu que pour un SUPER_ADMIN.
+   */
+  enrollmentToken(companyId: string | null): Observable<string> {
+    const params = companyId ? new HttpParams().set('companyId', companyId) : undefined;
+    return this.http
+      .get<{ enrollmentToken: string }>('/jetsons/enrollment-token', { params })
+      .pipe(map((dto) => dto.enrollmentToken));
   }
 
   dismissDetected(matricule: string): Observable<void> {

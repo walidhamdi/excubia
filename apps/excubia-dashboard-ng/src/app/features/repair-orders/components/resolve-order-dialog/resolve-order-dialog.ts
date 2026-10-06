@@ -1,4 +1,14 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, effect, inject, input, output, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  effect,
+  inject,
+  input,
+  output,
+  signal,
+  untracked,
+} from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormBuilder, FormControl, ReactiveFormsModule, Validators } from '@angular/forms';
 import { DialogModule } from 'primeng/dialog';
@@ -227,7 +237,7 @@ export class ResolveOrderDialog {
     // Chaque ouverture repart d'un formulaire vierge.
     effect(() => {
       if (!this.visible()) return;
-      this.form.reset();
+      untracked(() => this.form.reset());
       this.photos.set([]);
       this.audio.set(null);
       this.fileErrors.set([]);

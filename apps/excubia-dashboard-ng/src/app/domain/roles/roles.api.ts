@@ -30,6 +30,11 @@ export class RolesApi {
     return this.http.put<unknown>(`/roles/${id}`, toRoleBody(command)).pipe(map(() => undefined));
   }
 
+  /** Role systeme : retour aux permissions definies par le code. */
+  reset(id: string): Observable<void> {
+    return this.http.post<unknown>(`/roles/${id}/reset`, {}).pipe(map(() => undefined));
+  }
+
   remove(id: string): Observable<void> {
     return this.http.delete<unknown>(`/roles/${id}`).pipe(map(() => undefined));
   }

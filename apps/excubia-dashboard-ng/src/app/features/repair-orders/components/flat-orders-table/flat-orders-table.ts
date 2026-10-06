@@ -67,19 +67,19 @@ const VIRTUAL_THRESHOLD = 100;
       </ng-template>
       <ng-template #body let-order>
         <tr style="height: 46px">
-          <td>
+          <td data-tour="ro-flat-machine">
             <a [routerLink]="['/repair-orders', order.id]" queryParamsHandling="preserve">{{ order.machineName }}</a>
             <div class="muted">{{ order.zone ?? '—' }}</div>
           </td>
-          <td>
+          <td data-tour="ro-flat-problem">
             <div class="problem">
               {{ order.errorCode ? '#' + order.errorCode + ' — ' : '' }}{{ order.description ?? '—' }}
             </div>
           </td>
-          <td><app-status-tag kind="priority" [value]="order.priority" /></td>
-          <td><app-status-tag kind="ticket" [value]="order.status" /></td>
-          <td class="hide-sm">{{ order.assigneeName || '—' }}</td>
-          <td class="hide-sm muted">{{ order.createdAt | date: 'short' }}</td>
+          <td data-tour="ro-flat-priority"><app-status-tag kind="priority" [value]="order.priority" /></td>
+          <td data-tour="ro-flat-status"><app-status-tag kind="ticket" [value]="order.status" /></td>
+          <td class="hide-sm" data-tour="ro-flat-assignee">{{ order.assigneeName || '—' }}</td>
+          <td class="hide-sm muted" data-tour="ro-flat-created">{{ order.createdAt | date: 'short' }}</td>
         </tr>
       </ng-template>
       <ng-template #emptymessage>

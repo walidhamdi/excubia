@@ -46,12 +46,8 @@ export const routes: Routes = [
         canActivate: [requirePermission('ticket:read')],
         loadChildren: () => import('@features/my-activity/my-activity.routes').then((m) => m.myActivityRoutes),
       },
-      {
-        path: 'validations',
-        title: 'Validations — Excubia',
-        canActivate: [requirePermission('validation:read', 'validation:read-all')],
-        loadChildren: () => import('@features/validations/validations.routes').then((m) => m.validationsRoutes),
-      },
+      // Les validations se font desormais sur l'application mobile.
+      { path: 'validations', redirectTo: 'repair-orders' },
       {
         path: 'analytics',
         title: 'Analytique — Excubia',

@@ -49,21 +49,21 @@ const VIRTUAL_THRESHOLD = 100;
     >
       <ng-template #header>
         <tr>
-          <th scope="col">Code</th>
-          <th scope="col">Fiche</th>
-          <th scope="col">Machine</th>
-          <th scope="col" class="num">Occurrences</th>
-          <th scope="col" class="num">Solutions</th>
-          <th scope="col" class="num">Temps moyen</th>
+          <th scope="col" data-tour="kb-col-code">Code</th>
+          <th scope="col" data-tour="kb-col-title">Fiche</th>
+          <th scope="col" data-tour="kb-col-machine">Machine</th>
+          <th scope="col" class="num" data-tour="kb-col-occurrences">Occurrences</th>
+          <th scope="col" class="num" data-tour="kb-col-solutions">Solutions</th>
+          <th scope="col" class="num" data-tour="kb-col-avg-time">Temps moyen</th>
         </tr>
       </ng-template>
       <ng-template #body let-entry>
         <tr style="height: 52px">
           <td class="code">#{{ entry.errorCode }}</td>
           <td>
-            <a [routerLink]="[entry.id]">{{ entry.title }}</a>
+            <a data-tour="kb-row-title" [routerLink]="[entry.id]">{{ entry.title }}</a>
             @if (entry.validatedBy) {
-              <p-tag value="Validée" severity="success" />
+              <p-tag data-tour="kb-validated" value="Validée" severity="success" />
             }
           </td>
           <td>

@@ -2,22 +2,25 @@ import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Observable, map } from 'rxjs';
 import { tenantScoped } from '@core/http/http-context';
-import type { CoverageDto, EscalationRuleDto, RecipientDto } from './escalation.dto';
+import type { CoverageDto, EscalationRuleDto, EscalationStatusDto, RecipientDto } from './escalation.dto';
 import type {
   AddLevelCommand,
   CoverageReport,
   CreateRuleCommand,
   EscalationRule,
+  EscalationStatus,
   LevelCommand,
   Recipient,
   SaveRuleCommand,
 } from './escalation.model';
-import { toCoverageReport, toEscalationRule, toRecipient, toRuleBody } from './escalation.mapper';
+import { toCoverageReport, toEscalationRule, toEscalationStatus, toRecipient, toRuleBody } from './escalation.mapper';
 
 const levelBody = (command: LevelCommand) => ({
   name: command.name.trim(),
   level: command.level,
   delayMinutes: command.delayMinutes,
+  maxAttempts: command.maxAttempts,
+  remindPrevious: command.remindPrevious,
   channels: [...command.channels],
   userIds: [...command.userIds],
 });
@@ -59,6 +62,13 @@ export class EscalationApi {
 
   deleteLevel(id: string): Observable<void> {
     return this.http.delete<unknown>(`/escalation/levels/${id}`).pipe(map(() => undefined));
+  }
+
+  /** Etat de l'echelle d'un ordre et son historique (verifie cote serveur : meme societe). */
+  ticketStatus(orderId: string): Observable<EscalationStatus> {
+    return this.http
+      .get<EscalationStatusDto>(`/escalation/tickets/${encodeURIComponent(orderId)}/status`)
+      .pipe(map(toEscalationStatus));
   }
 
   coverage(): Observable<CoverageReport> {

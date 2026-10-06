@@ -66,7 +66,7 @@ import {
   template: `
     <form [formGroup]="form" (ngSubmit)="submit()">
       @if (isFault()) {
-        <div class="field">
+        <div class="field" data-tour="va-verdict">
           <span class="field-label" [id]="ids().label">Verdict</span>
           <p-selectbutton
             formControlName="label"
@@ -94,7 +94,7 @@ import {
           </div>
         }
       } @else {
-        <div class="field">
+        <div class="field" data-tour="va-stop-reason">
           <span class="field-label" [id]="ids().answer">Motif de l'arrêt</span>
           <p-selectbutton
             formControlName="answer"
@@ -110,7 +110,7 @@ import {
         </div>
       }
 
-      <div class="field">
+      <div class="field" data-tour="va-comment">
         <label class="field-label" [for]="ids().comment">Commentaire (facultatif)</label>
         <input pInputText [id]="ids().comment" formControlName="comment" placeholder="Ce que vous avez constaté" />
         @if (form.controls.comment.invalid) {
@@ -123,7 +123,7 @@ import {
       }
 
       <div class="footer">
-        <p-button type="submit" label="Envoyer la réponse" size="small" [loading]="sending()" [disabled]="sending()" />
+        <p-button data-tour="va-submit" type="submit" label="Envoyer la réponse" size="small" [loading]="sending()" [disabled]="sending()" />
       </div>
     </form>
   `,

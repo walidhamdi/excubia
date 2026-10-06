@@ -17,7 +17,10 @@ import { JetsonTable } from '../../components/jetson-table';
 import { DetectedJetsonsPanel } from '../../components/detected-jetsons-panel';
 import { DeclareJetsonDialog, type DeclareJetsonForm } from '../../components/declare-jetson-dialog';
 import { AdoptJetsonDialog, type AdoptJetsonForm } from '../../components/adopt-jetson-dialog';
+import { EnrollmentTokenCard } from '../../components/enrollment-token-card';
 import { removalMessage } from '../../jetson-labels';
+import { TourButton } from '@core/tour/tour-button';
+import { buildJetsonsTourSteps } from '../../jetsons-tour.steps';
 
 /**
  * Flotte de boitiers — conteneur.
@@ -42,6 +45,8 @@ import { removalMessage } from '../../jetson-labels';
     DetectedJetsonsPanel,
     DeclareJetsonDialog,
     AdoptJetsonDialog,
+    EnrollmentTokenCard,
+    TourButton,
   ],
   providers: [JetsonsStore],
   styles: `
@@ -63,16 +68,28 @@ import { removalMessage } from '../../jetson-labels';
     }
   `,
   template: `
-    <app-page-header title="Flotte de boîtiers" [subtitle]="subtitle()">
+    <app-page-header title="Flotte de boîtiers" [subtitle]="subtitle()" data-tour="jetsons-header">
+      <app-tour-button tourId="jetsons" [steps]="tourSteps" [ready]="tourReady()" />
       @if (canCreate()) {
-        <p-button label="Déclarer un boîtier" icon="pi pi-plus" (onClick)="openDeclare()" />
+        <p-button
+          data-tour="jetsons-declare"
+          label="Déclarer un boîtier"
+          icon="pi pi-plus"
+          (onClick)="openDeclare()"
+        />
       }
     </app-page-header>
 
-    @if (canReadDetected() && store.detected().length) {
+    @if (showEnrollmentToken()) {
+      <app-enrollment-token-card [companyId]="isSuperAdmin() ? tenant.activeCompanyId() : null" />
+    }
+
+    @if (canSeeDetected() && store.detected().length) {
       <app-detected-jetsons-panel
+        data-tour="jetsons-detected"
         [devices]="store.detected()"
-        [canAdopt]="canAdopt()"
+        [canAdopt]="canAdopt() || canBind()"
+        [canDismiss]="canAdopt()"
         [loading]="store.detectedLoading()"
         [busy]="store.saving()"
         (adopt)="openAdopt($event)"
@@ -86,10 +103,16 @@ import { removalMessage } from '../../jetson-labels';
       <app-error-state [message]="failure.message" (retry)="store.load(null)" />
     } @else {
       <div class="stats">
-        <app-stat-card label="Boîtiers" [value]="store.stats().total" />
-        <app-stat-card label="En ligne" [value]="store.stats().online" tone="success" />
-        <app-stat-card label="En service" [value]="store.stats().bound" />
+        <app-stat-card data-tour="jetsons-stat-total" label="Boîtiers" [value]="store.stats().total" />
         <app-stat-card
+          data-tour="jetsons-stat-online"
+          label="En ligne"
+          [value]="store.stats().online"
+          tone="success"
+        />
+        <app-stat-card data-tour="jetsons-stat-bound" label="En service" [value]="store.stats().bound" />
+        <app-stat-card
+          data-tour="jetsons-stat-unallocated"
           label="Non alloués"
           [value]="store.stats().unallocated"
           [tone]="store.stats().unallocated ? 'warn' : 'neutral'"
@@ -100,6 +123,7 @@ import { removalMessage } from '../../jetson-labels';
         <p-iconfield>
           <p-inputicon styleClass="pi pi-search" />
           <input
+            data-tour="jetsons-search"
             pInputText
             type="search"
             placeholder="Nom, matricule, machine, société…"
@@ -153,8 +177,19 @@ export class JetsonsPage {
   protected readonly canAdopt = this.permissions.can('jetson:adopt');
   protected readonly canAllocate = this.permissions.can('jetson:allocate');
   protected readonly canReadDetected = this.permissions.can('jetson:read-detected');
+  protected readonly canBind = this.permissions.can('jetson:bind-machine');
+  /** SUPER_ADMIN : tous les detectes ; admin d'usine : ceux de son reseau. */
+  protected readonly canSeeDetected = computed(() => this.canReadDetected() || this.canBind());
+  /** Un SUPER_ADMIN n'a pas de societe : le jeton n'a de sens qu'une societe choisie. */
+  protected readonly showEnrollmentToken = computed(
+    () => this.canBind() && (!this.isSuperAdmin() || !!this.tenant.activeCompanyId()),
+  );
 
   protected readonly declareOpen = signal(false);
+
+  protected readonly tourSteps = buildJetsonsTourSteps;
+  /** Table et detectes lus (ou en echec) : les etapes visent la premiere ligne et le panneau. */
+  protected readonly tourReady = computed(() => !this.store.loading() && !this.store.detectedLoading());
   protected readonly adopting = signal<DetectedJetson | null>(null);
 
   protected readonly subtitle = computed(() =>
@@ -165,7 +200,7 @@ export class JetsonsPage {
     if (this.store.search()) return 'Aucun boîtier ne correspond.';
     return this.canCreate()
       ? 'Aucun boîtier déclaré. « Déclarer un boîtier » génère le matricule à flasher.'
-      : 'Aucun boîtier alloué à votre société. La plateforme vous en attribue depuis son pool.';
+      : 'Aucun boîtier dans votre société. Démarrez-en un avec le jeton ci-dessus, ou liez-le par son code d’appairage depuis l’onglet Boîtier d’une machine.';
   });
 
   protected openDeclare(): void {

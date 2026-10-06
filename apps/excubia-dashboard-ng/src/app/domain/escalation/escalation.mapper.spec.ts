@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { toCoverageReport, toEscalationRule, toRecipient, toRuleBody } from './escalation.mapper';
 import type { EscalationRuleDto } from './escalation.dto';
-import type { CreateRuleCommand } from './escalation.model';
+import { describeLadder, type CreateRuleCommand } from './escalation.model';
 
 const rule: EscalationRuleDto = {
   id: 'r1',
@@ -45,6 +45,27 @@ describe('toEscalationRule', () => {
     expect(mapped.machineId).toBeNull();
     expect(mapped.brand).toBeNull();
   });
+
+  it('une alerte et le rappel actif par defaut pour les anciens niveaux', () => {
+    const mapped = toEscalationRule(rule);
+    expect(mapped.levels.map((l) => [l.maxAttempts, l.remindPrevious])).toEqual([
+      [1, true],
+      [1, true],
+      [1, true],
+    ]);
+  });
+});
+
+describe('describeLadder', () => {
+  it('resume l echelle en une ligne', () => {
+    expect(
+      describeLadder([
+        { name: 'Techniciens', delayMinutes: 10, maxAttempts: 1 },
+        { name: 'Contrôleur', delayMinutes: 10, maxAttempts: 3 },
+        { name: 'Directeur', delayMinutes: 15, maxAttempts: 1 },
+      ]),
+    ).toBe('Techniciens → 10 min → Contrôleur ×3 (toutes les 10 min) → Directeur');
+  });
 });
 
 describe('toRuleBody', () => {
@@ -59,8 +80,8 @@ describe('toRuleBody', () => {
     isActive: true,
     companyId: null,
     levels: [
-      { id: 'l9', name: ' ', delayMinutes: 5, channels: ['push'], userIds: ['u1'] },
-      { name: 'Chef', delayMinutes: 20, channels: [], userIds: [] },
+      { id: 'l9', name: ' ', delayMinutes: 5, maxAttempts: 1, remindPrevious: true, channels: ['push'], userIds: ['u1'] },
+      { name: 'Chef', delayMinutes: 20, maxAttempts: 3, remindPrevious: false, channels: [], userIds: [] },
     ],
   };
 
@@ -74,11 +95,20 @@ describe('toRuleBody', () => {
     expect('id' in body.levels[1]!).toBe(false);
   });
 
-  it("n'envoie ni priorite vide ni companyId absent (Joi refuse les cles inattendues)", () => {
+  it('transmet les alertes par niveau et le rappel des niveaux precedents', () => {
+    const body = toRuleBody(command);
+    expect(body.levels.map((l) => [l.maxAttempts, l.remindPrevious])).toEqual([
+      [1, true],
+      [3, false],
+    ]);
+  });
+
+  it("envoie priority: null pour effacer la priorite, et pas de companyId absent", () => {
     const body = toRuleBody(command);
     expect(body.name).toBe('Critique');
     expect(body.zone).toBeNull();
-    expect('priority' in body).toBe(false);
+    // Une cle absente laissait le serveur garder l'ancienne priorite.
+    expect(body.priority).toBeNull();
     expect('companyId' in body).toBe(false);
     expect(toRuleBody({ ...command, companyId: 'c2', priority: 'HIGH' })).toMatchObject({
       companyId: 'c2',

@@ -10,12 +10,14 @@ import { InputTextModule } from 'primeng/inputtext';
 import { IconFieldModule } from 'primeng/iconfield';
 import { InputIconModule } from 'primeng/inputicon';
 import { PageHeader } from '@shared/ui/page-header';
+import { TourButton } from '@core/tour/tour-button';
 import { ErrorState } from '@shared/ui/state-views';
 import { optionsOf, present } from '@shared/labels';
 import { exportCsv } from '@shared/export/csv-export';
 import { GroupedOrdersTable } from '../../components/grouped-orders-table/grouped-orders-table';
 import { FlatOrdersTable } from '../../components/flat-orders-table/flat-orders-table';
 import { RepairOrdersStore } from '../../repair-orders.store';
+import { buildRepairOrdersTourSteps } from '../../repair-orders-tour.steps';
 import { parseListQuery, toListParams, type OrdersListQuery, type OrdersView } from '../../repair-orders-query';
 
 const SEARCH_DEBOUNCE_MS = 300;
@@ -45,6 +47,7 @@ const SEARCH_DEBOUNCE_MS = 300;
     IconFieldModule,
     InputIconModule,
     PageHeader,
+    TourButton,
     ErrorState,
     GroupedOrdersTable,
     FlatOrdersTable,
@@ -81,7 +84,9 @@ const SEARCH_DEBOUNCE_MS = 300;
   template: `
     <app-page-header title="Ordres de réparation" [subtitle]="subtitle()">
       <span id="orders-view-label" class="p-hidden-accessible">Mode d'affichage</span>
+      <app-tour-button tourId="repair-orders" [steps]="tourSteps" [ready]="tourReady()" />
       <p-selectbutton
+        data-tour="ro-view"
         [options]="viewOptions"
         optionLabel="label"
         optionValue="value"
@@ -92,6 +97,7 @@ const SEARCH_DEBOUNCE_MS = 300;
       />
       @if (query().view === 'flat') {
         <p-button
+          data-tour="ro-export"
           icon="pi pi-file-export"
           label="CSV"
           severity="secondary"
@@ -101,6 +107,7 @@ const SEARCH_DEBOUNCE_MS = 300;
         />
       }
       <p-button
+        data-tour="ro-refresh"
         icon="pi pi-refresh"
         severity="secondary"
         [text]="true"
@@ -110,7 +117,7 @@ const SEARCH_DEBOUNCE_MS = 300;
     </app-page-header>
 
     <div class="toolbar" role="search">
-      <p-iconfield>
+      <p-iconfield data-tour="ro-search">
         <p-inputicon styleClass="pi pi-search" />
         <input
           pInputText
@@ -126,6 +133,7 @@ const SEARCH_DEBOUNCE_MS = 300;
         optionLabel="label"
         optionValue="value"
         placeholder="Tous les statuts"
+        data-tour="ro-status"
         [showClear]="true"
         ariaLabel="Filtrer par statut"
         [ngModel]="query().status"
@@ -136,6 +144,7 @@ const SEARCH_DEBOUNCE_MS = 300;
         optionLabel="label"
         optionValue="value"
         placeholder="Toutes priorités"
+        data-tour="ro-priority"
         [showClear]="true"
         ariaLabel="Filtrer par priorité"
         [ngModel]="query().priority"
@@ -148,6 +157,7 @@ const SEARCH_DEBOUNCE_MS = 300;
         <app-error-state [message]="store.groupedFailure()!.message" (retry)="store.refresh(false)" />
       } @else {
         <app-grouped-orders-table
+          data-tour="ro-grouped"
           [page]="store.grouped()"
           [loading]="store.groupedLoading()"
           [expandedKeys]="store.expandedKeys()"
@@ -160,7 +170,7 @@ const SEARCH_DEBOUNCE_MS = 300;
       @if (store.flatFailure() && !store.entities().length) {
         <app-error-state [message]="store.flatFailure()!.message" (retry)="store.refresh(false)" />
       } @else {
-        <div class="totals">{{ store.flatRows().length }} ordre(s) affiché(s)</div>
+        <div class="totals" data-tour="ro-flat">{{ store.flatRows().length }} ordre(s) affiché(s)</div>
         <app-flat-orders-table [rows]="store.flatRows()" [loading]="store.flatLoading()" />
       }
     }
@@ -201,6 +211,14 @@ export class RepairOrdersPage {
   ];
   protected readonly statusOptions = optionsOf('ticket');
   protected readonly priorityOptions = optionsOf('priority');
+  protected readonly tourSteps = buildRepairOrdersTourSteps;
+
+  /** Vrai une fois la vue courante chargee (ou en echec) : les etapes visent ses lignes. */
+  protected readonly tourReady = computed(() =>
+    this.query().view === 'grouped'
+      ? (!!this.store.grouped() && !this.store.groupedLoading()) || !!this.store.groupedFailure()
+      : (this.store.flatStatus() !== undefined && !this.store.flatLoading()) || !!this.store.flatFailure(),
+  );
 
   protected readonly subtitle = computed(() => {
     if (this.query().view === 'flat') return `${this.store.entities().length} ordre(s) chargé(s)`;

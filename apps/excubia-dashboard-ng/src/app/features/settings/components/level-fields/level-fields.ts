@@ -2,11 +2,12 @@ import { ChangeDetectionStrategy, Component, computed, input } from '@angular/co
 import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { ReactiveFormsModule } from '@angular/forms';
 import { InputTextModule } from 'primeng/inputtext';
+import { CheckboxModule } from 'primeng/checkbox';
 import { SelectButtonModule } from 'primeng/selectbutton';
 import { MultiSelectModule } from 'primeng/multiselect';
 import { of, startWith, switchMap } from 'rxjs';
 import { CHANNEL_LABELS, ESCALATION_CHANNELS, type Recipient } from '@domain/escalation/escalation.model';
-import { MAX_DELAY_MINUTES, MAX_RANK, type LevelForm } from './level-form';
+import { MAX_ATTEMPTS, MAX_DELAY_MINUTES, MAX_RANK, type LevelForm } from './level-form';
 
 const CHANNEL_OPTIONS = ESCALATION_CHANNELS.map((value) => ({ value, label: CHANNEL_LABELS[value] }));
 
@@ -18,7 +19,7 @@ const CHANNEL_OPTIONS = ESCALATION_CHANNELS.map((value) => ({ value, label: CHAN
 @Component({
   selector: 'app-level-fields',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [ReactiveFormsModule, InputTextModule, SelectButtonModule, MultiSelectModule],
+  imports: [ReactiveFormsModule, InputTextModule, CheckboxModule, SelectButtonModule, MultiSelectModule],
   styles: `
     :host {
       display: grid;
@@ -26,11 +27,21 @@ const CHANNEL_OPTIONS = ESCALATION_CHANNELS.map((value) => ({ value, label: CHAN
     }
     .row {
       display: grid;
-      grid-template-columns: 1fr 8rem;
+      grid-template-columns: 1fr 9rem 8rem;
       gap: 0.625rem;
     }
     .row.with-rank {
-      grid-template-columns: 5rem 1fr 8rem;
+      grid-template-columns: 5rem 1fr 9rem 8rem;
+    }
+    .hint {
+      font-size: 0.75rem;
+      color: var(--p-text-muted-color);
+    }
+    .check {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      font-size: 0.8125rem;
     }
     @media (max-width: 480px) {
       .row,
@@ -75,7 +86,7 @@ const CHANNEL_OPTIONS = ESCALATION_CHANNELS.map((value) => ({ value, label: CHAN
           <input pInputText [id]="prefix() + '-name'" formControlName="name" [placeholder]="namePlaceholder()" />
         </div>
         <div class="field">
-          <label [for]="prefix() + '-delay'">Délai (min)</label>
+          <label [for]="prefix() + '-delay'">Attente de réponse (min)</label>
           <input
             pInputText
             type="number"
@@ -85,13 +96,35 @@ const CHANNEL_OPTIONS = ESCALATION_CHANNELS.map((value) => ({ value, label: CHAN
             [max]="maxDelay"
           />
         </div>
+        <div class="field">
+          <label [for]="prefix() + '-attempts'">Nombre d'alertes</label>
+          <input
+            pInputText
+            type="number"
+            [id]="prefix() + '-attempts'"
+            formControlName="maxAttempts"
+            min="1"
+            [max]="maxAttempts"
+          />
+        </div>
       </div>
+      <span class="hint">
+        Après chaque alerte de ce niveau, on attend ce délai : sans réponse, le niveau est réalerté tant qu'il
+        lui reste des alertes, puis l'escalade passe au niveau suivant.
+      </span>
       @if (form().controls.level.invalid && form().controls.level.touched) {
         <span class="error" role="alert">Rang entre 1 et {{ maxRank }}.</span>
       }
       @if (form().controls.delayMinutes.invalid && form().controls.delayMinutes.touched) {
         <span class="error" role="alert">Délai entre 0 et {{ maxDelay }} minutes (0 = immédiat).</span>
       }
+      @if (form().controls.maxAttempts.invalid && form().controls.maxAttempts.touched) {
+        <span class="error" role="alert">Entre 1 et {{ maxAttempts }} alertes.</span>
+      }
+      <div class="check">
+        <p-checkbox [inputId]="prefix() + '-remind'" formControlName="remindPrevious" [binary]="true" />
+        <label [for]="prefix() + '-remind'">Relancer les niveaux précédents à chaque alerte</label>
+      </div>
 
       <div class="field">
         <span class="field-label" [id]="prefix() + '-channels'">Canaux</span>
@@ -156,6 +189,7 @@ export class LevelFields {
   protected readonly channelOptions = CHANNEL_OPTIONS;
   protected readonly maxDelay = MAX_DELAY_MINUTES;
   protected readonly maxRank = MAX_RANK;
+  protected readonly maxAttempts = MAX_ATTEMPTS;
 
   private readonly value = toSignal(
     toObservable(this.form).pipe(

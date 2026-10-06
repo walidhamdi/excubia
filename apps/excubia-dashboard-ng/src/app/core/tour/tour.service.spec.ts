@@ -27,6 +27,20 @@ describe('TourService', () => {
     expect(service.consumeAutoStart('dashboard')).toBe(false);
   });
 
+  it('chaque page a sa propre visite dans la meme session', () => {
+    service.armAutoStart();
+    expect(service.consumeAutoStart('dashboard')).toBe(true);
+    expect(service.consumeAutoStart('machines')).toBe(true);
+    expect(service.consumeAutoStart('machines')).toBe(false);
+  });
+
+  it('ecarter une page n empeche pas les autres', () => {
+    service.setDismissed('machines', true);
+    service.armAutoStart();
+    expect(service.consumeAutoStart('machines')).toBe(false);
+    expect(service.consumeAutoStart('dashboard')).toBe(true);
+  });
+
   it('redemarre a chaque nouvelle connexion tant que "J ai compris" n est pas coche', () => {
     service.armAutoStart();
     service.consumeAutoStart('dashboard');

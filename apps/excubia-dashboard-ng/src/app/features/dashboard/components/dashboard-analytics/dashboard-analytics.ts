@@ -98,19 +98,26 @@ const CHART_DAYS = 14;
     } @else if (kpis(); as k) {
       <div class="kpis">
         <app-stat-card
+          data-tour="kpi-downtime"
           label="Temps d'arrêt"
           [value]="k.summary.downtimeMinutes | minutes"
           [tone]="k.summary.downtimeMinutes > 480 ? 'danger' : 'neutral'"
         />
         <app-stat-card
+          data-tour="kpi-mttr"
           label="MTTR moyen"
           [value]="k.summary.mttrMinutes | minutes"
           [tone]="k.summary.mttrMinutes > 30 ? 'warn' : 'neutral'"
         />
-        <app-stat-card label="MTBF moyen" [value]="(k.summary.mtbfDays | number: '1.0-1') + ' j'" />
-        <app-stat-card label="Alertes" [value]="k.summary.totalAlerts" />
+        <app-stat-card
+          data-tour="kpi-mtbf"
+          label="MTBF moyen"
+          [value]="(k.summary.mtbfDays | number: '1.0-1') + ' j'"
+        />
+        <app-stat-card data-tour="kpi-alerts" label="Alertes" [value]="k.summary.totalAlerts" />
         @if (ml(); as m) {
           <app-stat-card
+            data-tour="kpi-ml"
             label="Modèle ML · taux d'alerte"
             [value]="mlRate()"
             [hint]="m.calibration.hint"
@@ -119,10 +126,10 @@ const CHART_DAYS = 14;
         }
       </div>
 
-      <div class="panel">
+      <div class="panel" data-tour="alerts-chart">
         <div class="panel-head">
           <h3>Alertes par jour ({{ chartDays }} derniers jours)</h3>
-          <div class="facts">
+          <div class="facts" data-tour="alerts-facts">
             <span
               >Ordres : <b>{{ k.summary.totalRepairOrders }}</b></span
             >
@@ -146,7 +153,7 @@ const CHART_DAYS = 14;
       </div>
 
       @if (ml(); as m) {
-        <app-ml-model-health [health]="m" />
+        <app-ml-model-health data-tour="ml-health" [health]="m" />
       }
     } @else {
       <app-loading-state [rows]="3" />

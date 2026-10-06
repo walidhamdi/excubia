@@ -55,10 +55,12 @@ describe('on n accorde que ce qu on detient', () => {
 describe('resume et corps de role', () => {
   const role: AccessRole = {
     id: 'r',
+    slug: 'custom:c:chef',
     name: 'Chef',
     description: null,
     companyId: 'c',
     isSystem: false,
+    customized: false,
     scopeKind: 'COMPANY',
     permissions: ['machine:read', 'ticket:read'],
     userCount: 0,

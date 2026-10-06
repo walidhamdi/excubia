@@ -33,7 +33,7 @@ const TABLE_STYLES = `
       [scrollable]="true"
     >
       <ng-template #header>
-        <tr>
+        <tr data-tour="machine-table-head">
           <th scope="col" pSortableColumn="machineName">
             Machine <p-sortIcon field="machineName" />
           </th>
@@ -59,7 +59,7 @@ const TABLE_STYLES = `
             {{ m.downtimeMinutes | minutes }}
           </td>
           <td class="num" [class.warn]="m.mttrMinutes > 30">{{ m.mttrMinutes | minutes }}</td>
-          <td><app-status-tag kind="machine" [value]="m.status" /></td>
+          <td data-tour="machine-row-status"><app-status-tag kind="machine" [value]="m.status" /></td>
         </tr>
       </ng-template>
       <ng-template #emptymessage>
@@ -91,7 +91,7 @@ export class MachineKpiTable {
       [scrollable]="true"
     >
       <ng-template #header>
-        <tr>
+        <tr data-tour="tech-table-head">
           <th scope="col" pSortableColumn="userName">Technicien <p-sortIcon field="userName" /></th>
           <th scope="col" pSortableColumn="zone">Zone <p-sortIcon field="zone" /></th>
           <th scope="col" class="num" pSortableColumn="repairOrders">
@@ -119,13 +119,14 @@ export class MachineKpiTable {
           <td class="num">{{ t.resolved }}</td>
           <td class="num" [class.warn]="t.mttrMinutes > 30">{{ t.mttrMinutes | minutes }}</td>
           <td
+            data-tour="tech-row-success"
             class="num"
             [class.warn]="t.successRate < 90 && t.successRate >= 70"
             [class.danger]="t.successRate < 70"
           >
             {{ t.successRate }} %
           </td>
-          <td class="num" [class.danger]="t.inconsistencies > 0">{{ t.inconsistencies }}</td>
+          <td data-tour="tech-row-inconsistencies" class="num" [class.danger]="t.inconsistencies > 0">{{ t.inconsistencies }}</td>
         </tr>
       </ng-template>
       <ng-template #emptymessage>

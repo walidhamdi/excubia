@@ -127,6 +127,9 @@ export interface EscalationNotice {
   readonly id: string;
   readonly levelNumber: number | null;
   readonly levelName: string;
+  readonly kind: 'ALERT' | 'REMINDER' | 'RELAUNCH';
+  /** Numero de l'alerte de ce niveau (1 = premiere). */
+  readonly attempt: number;
   readonly channel: string;
   readonly recipientName: string | null;
   /** ISO. */

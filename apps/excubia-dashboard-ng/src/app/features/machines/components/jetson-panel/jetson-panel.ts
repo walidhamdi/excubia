@@ -1,7 +1,8 @@
-import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input, output, signal } from '@angular/core';
 import { DecimalPipe } from '@angular/common';
 import { ButtonModule } from 'primeng/button';
 import { TagModule } from 'primeng/tag';
+import { InputTextModule } from 'primeng/inputtext';
 import type { MachineJetsonRef } from '@domain/machines/machine.model';
 import type { AvailableJetson, JetsonHealth } from '@domain/machines/machine-detail.model';
 import { EmptyState, LoadingState } from '@shared/ui/state-views';
@@ -23,6 +24,7 @@ import { RelativeTimePipe } from '@shared/pipes/relative-time.pipe';
     DecimalPipe,
     ButtonModule,
     TagModule,
+    InputTextModule,
     EmptyState,
     LoadingState,
     DurationPipe,
@@ -85,6 +87,17 @@ import { RelativeTimePipe } from '@shared/pipes/relative-time.pipe';
       list-style: none;
       margin: 0;
       padding: 0;
+    }
+    .claim {
+      display: flex;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+    }
+    .claim input {
+      flex: 1 1 10rem;
+      font-family: var(--p-font-family-mono, monospace);
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
     }
     li {
       display: flex;
@@ -191,7 +204,9 @@ import { RelativeTimePipe } from '@shared/pipes/relative-time.pipe';
           <h3>Boîtiers disponibles dans la société</h3>
           @if (available().length === 0) {
             <div class="meta">
-              Aucun boîtier disponible — allouez-en un depuis la flotte de boîtiers.
+              Aucun boîtier disponible. Un boîtier configuré avec le jeton d'enrôlement de la
+              société apparaît ici dès qu'il démarre ; sinon, saisissez ci-dessous le code
+              d'appairage qu'il affiche.
             </div>
           } @else {
             <ul>
@@ -217,6 +232,31 @@ import { RelativeTimePipe } from '@shared/pipes/relative-time.pipe';
             </ul>
           }
         </div>
+
+        <div>
+          <h3>Lier par code d'appairage</h3>
+          <div class="meta" style="margin: 0 0 0.5rem">
+            Un boîtier allumé mais pas encore rattaché affiche un code (ex. K7QM-4XZT).
+          </div>
+          <form class="claim" (submit)="$event.preventDefault(); submitClaim()">
+            <input
+              pInputText
+              aria-label="Code d'appairage"
+              placeholder="XXXX-XXXX"
+              maxlength="16"
+              autocomplete="off"
+              [value]="code()"
+              (input)="code.set($any($event.target).value)"
+            />
+            <p-button
+              type="submit"
+              label="Lier"
+              icon="pi pi-link"
+              size="small"
+              [disabled]="saving() || !codeValid()"
+            />
+          </form>
+        </div>
       }
     }
   `,
@@ -230,6 +270,18 @@ export class JetsonPanel {
 
   readonly bind = output<string>();
   readonly unbind = output<string>();
+  /** Code d'appairage saisi — reclame le boitier et le lie a cette machine. */
+  readonly claim = output<string>();
+
+  protected readonly code = signal('');
+  /** 8 symboles utiles ; tiret, espaces et casse sont toleres par le serveur. */
+  protected readonly codeValid = computed(
+    () => this.code().replace(/[^a-z0-9]/gi, '').length === 8,
+  );
+
+  protected submitClaim(): void {
+    if (this.codeValid()) this.claim.emit(this.code().trim());
+  }
 
   /** Rapport effectif, pour ne pas re-tester le type dans chaque cellule du template. */
   protected readonly reported = computed(() => {

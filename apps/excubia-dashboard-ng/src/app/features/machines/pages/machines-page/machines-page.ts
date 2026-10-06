@@ -15,6 +15,8 @@ import { MachineList } from '../../components/machine-list/machine-list';
 import { CreateMachineDialog } from '../../components/create-machine-dialog/create-machine-dialog';
 import { AssignmentDialog } from '../../components/assignment-dialog/assignment-dialog';
 import { MachinesStore } from '../../machines.store';
+import { TourButton } from '@core/tour/tour-button';
+import { buildMachinesTourSteps } from '../../machines-tour.steps';
 
 /**
  * Parc de machines — composant CONTENEUR.
@@ -37,6 +39,7 @@ import { MachinesStore } from '../../machines.store';
     MachineList,
     CreateMachineDialog,
     AssignmentDialog,
+    TourButton,
   ],
   providers: [MachinesStore],
   styles: `
@@ -54,8 +57,10 @@ import { MachinesStore } from '../../machines.store';
     }
   `,
   template: `
-    <app-page-header title="Machines" [subtitle]="subtitle()">
+    <app-page-header title="Machines" [subtitle]="subtitle()" data-tour="machines-header">
+      <app-tour-button tourId="machines" [steps]="tourSteps" [ready]="tourReady()" />
       <p-button
+        data-tour="machines-create"
         label="Créer une machine"
         icon="pi pi-plus"
         [disabled]="!canCreate() || tenant.requiresCompanySelection()"
@@ -65,13 +70,14 @@ import { MachinesStore } from '../../machines.store';
 
     @if (tenant.requiresCompanySelection() && canCreate()) {
       <p-message
+        data-tour="machines-company-warning"
         severity="warn"
         text="Sélectionnez une société dans l'en-tête pour pouvoir créer une machine."
       />
     }
 
     <div class="toolbar">
-      <p-iconfield>
+      <p-iconfield data-tour="machines-search">
         <p-inputicon styleClass="pi pi-search" />
         <input
           pInputText
@@ -138,6 +144,10 @@ export class MachinesPage {
   protected readonly canAssign = computed(() => this.canBindZone() || this.canAssignTechnician());
 
   protected readonly createDialogOpen = signal(false);
+
+  protected readonly tourSteps = buildMachinesTourSteps;
+  /** Liste rendue (ou en echec) : les etapes visent la premiere ligne. */
+  protected readonly tourReady = computed(() => !this.store.loading());
   /**
    * L'ID et non l'objet : la machine affichee reste celle du store temps reel,
    * a jour apres une affectation ou un evenement socket.

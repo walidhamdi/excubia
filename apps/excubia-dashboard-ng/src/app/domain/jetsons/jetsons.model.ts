@@ -35,6 +35,13 @@ export interface JetsonHealth {
   readonly cpuTempC: number | null;
 }
 
+/** Bascule de presence poussee en temps reel. */
+export interface JetsonPresence {
+  readonly id: string;
+  readonly online: boolean;
+  readonly lastSignalAt: string | null;
+}
+
 /** Boitier vu sur le reseau mais pas encore adopte. */
 export interface DetectedJetson {
   readonly matricule: string;

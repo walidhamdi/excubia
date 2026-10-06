@@ -4,7 +4,7 @@ import { PermissionService } from '@core/permissions/permission.service';
 import { PasswordConfirmService } from '@core/auth/password-confirm.service';
 import { TenantFacade } from '@core/state/tenant/tenant.facade';
 import { EmptyState, ErrorState, LoadingState } from '@shared/ui/state-views';
-import type { AccessRole, SaveRoleCommand } from '@domain/roles/role.model';
+import { SUPER_ADMIN_ROLE_SLUG, type AccessRole, type SaveRoleCommand } from '@domain/roles/role.model';
 import { RoleCard } from '../../components/role-card/role-card';
 import { RoleEditorDialog, type RoleEditorMode } from '../../components/role-editor-dialog/role-editor-dialog';
 import { RolesStore } from '../../roles.store';
@@ -42,8 +42,8 @@ import { RolesStore } from '../../roles.store';
   template: `
     <div class="toolbar">
       <p class="intro">
-        Les permissions sont définies par le code ; les rôles, par vous. Les rôles système sont verrouillés :
-        dupliquez-en un pour l'adapter.
+        Les permissions sont définies par le code ; les rôles, par vous. Chaque société a ses propres rôles :
+        modifier les permissions d'un rôle de base ne change rien dans les autres sociétés.
       </p>
       @if (canManage()) {
         <p-button
@@ -59,6 +59,11 @@ import { RolesStore } from '../../roles.store';
       <app-error-state [message]="store.loadFailure()!.message" (retry)="store.load(null)" />
     } @else if (!store.loaded()) {
       <app-loading-state [rows]="4" />
+    } @else if (tenant.requiresCompanySelection()) {
+      <app-empty-state
+        message="Chaque société a ses propres rôles : choisissez une société dans l'en-tête pour les voir et les modifier."
+        icon="pi pi-building"
+      />
     } @else if (!store.rows().length) {
       <app-empty-state message="Aucun rôle : le serveur n'a pas encore synchronisé son catalogue." icon="pi pi-shield" />
     } @else {
@@ -71,7 +76,9 @@ import { RolesStore } from '../../roles.store';
             [contested]="row.contested"
             [canManage]="canManage()"
             [canDuplicate]="!tenant.requiresCompanySelection()"
+            [canEdit]="canEdit(row.role)"
             (edit)="open('edit', row.role)"
+            (reset)="confirmReset(row.role)"
             (duplicate)="open('duplicate', row.role)"
             (remove)="confirmDelete(row.role)"
           />
@@ -116,6 +123,20 @@ export class RolesPage {
         ? await this.store.update(role.id, command)
         : await this.store.create({ ...command, companyId: this.tenant.targetCompanyId() });
     if (saved) this.editorOpen.set(false);
+  }
+
+  /** Chaque société a ses rôles : `role:manage` suffit. Super Admin (global) reste verrouillé. */
+  protected canEdit(role: AccessRole): boolean {
+    return this.canManage() && role.slug !== SUPER_ADMIN_ROLE_SLUG;
+  }
+
+  protected async confirmReset(role: AccessRole): Promise<void> {
+    const confirmed = await this.passwordConfirm.ask({
+      title: 'Rétablir les permissions par défaut',
+      message: `Le rôle « ${role.name} » retrouvera les permissions définies par le code, pour cette société uniquement.`,
+      confirmLabel: 'Rétablir',
+    });
+    if (confirmed) await this.store.reset(role.id);
   }
 
   protected async confirmDelete(role: AccessRole): Promise<void> {

@@ -111,6 +111,16 @@ export class MachineDetailApi {
       .pipe(map((dtos) => dtos.map(toAvailableJetson)));
   }
 
+  /**
+   * Reclame un boitier detecte par le code d'appairage qu'il affiche, et le
+   * lie a la machine en un geste — adoption et allocation comprises.
+   */
+  claimJetson(code: string, machineId: string): Observable<void> {
+    return this.http
+      .post<unknown>('/jetsons/claim', { code: code.trim(), machineId })
+      .pipe(map(() => undefined));
+  }
+
   bindJetson(jetsonId: string, machineId: string): Observable<void> {
     return this.http
       .post<unknown>(`/jetsons/${jetsonId}/bind`, { machineId })

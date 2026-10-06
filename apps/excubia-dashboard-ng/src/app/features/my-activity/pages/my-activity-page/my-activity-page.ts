@@ -5,6 +5,7 @@ import { ButtonModule } from 'primeng/button';
 import { TableModule } from 'primeng/table';
 import { AuthFacade } from '@core/state/auth/auth.facade';
 import { PageHeader } from '@shared/ui/page-header';
+import { TourButton } from '@core/tour/tour-button';
 import { StatCard } from '@shared/ui/stat-card';
 import { StatusTag } from '@shared/ui/status-tag';
 import { EmptyState, ErrorState, LoadingState } from '@shared/ui/state-views';
@@ -12,6 +13,7 @@ import { DurationPipe, formatDuration } from '@shared/pipes/duration.pipe';
 import type { RepairOrder } from '@domain/repair-orders/repair-order.model';
 import { orderDurations } from '@domain/repair-orders/repair-order.mapper';
 import { MyActivityStore } from '../../my-activity.store';
+import { buildMyActivityTourSteps } from '../../my-activity-tour.steps';
 
 /**
  * Vue technicien : ce que j'ai en cours, ce qui m'est revenu, ce que j'ai
@@ -20,7 +22,7 @@ import { MyActivityStore } from '../../my-activity.store';
 @Component({
   selector: 'app-my-activity-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [DatePipe, RouterLink, ButtonModule, TableModule, PageHeader, StatCard, StatusTag, EmptyState, ErrorState, LoadingState, DurationPipe],
+  imports: [DatePipe, RouterLink, ButtonModule, TableModule, PageHeader, TourButton, StatCard, StatusTag, EmptyState, ErrorState, LoadingState, DurationPipe],
   providers: [MyActivityStore],
   styles: `
     .stats {
@@ -84,7 +86,8 @@ import { MyActivityStore } from '../../my-activity.store';
   `,
   template: `
     <app-page-header [title]="title()" [subtitle]="auth.user()?.roleName ?? null">
-      <p-button icon="pi pi-refresh" severity="secondary" [text]="true" ariaLabel="Actualiser" (onClick)="store.load(null)" />
+      <app-tour-button tourId="my-activity" [steps]="tourSteps" [ready]="!store.loading()" />
+      <p-button data-tour="ma-refresh" icon="pi pi-refresh" severity="secondary" [text]="true" ariaLabel="Actualiser" (onClick)="store.load(null)" />
     </app-page-header>
 
     @if (store.failure() && !store.orders().length) {
@@ -93,18 +96,18 @@ import { MyActivityStore } from '../../my-activity.store';
       <app-loading-state [rows]="6" />
     } @else {
       <div class="stats">
-        <app-stat-card label="Mes ordres" [value]="activity().mine.length" />
-        <app-stat-card label="En cours" [value]="activity().inProgress.length" [tone]="activity().inProgress.length ? 'warn' : 'neutral'" />
-        <app-stat-card label="Résolus" [value]="activity().resolved.length" tone="success" />
-        <app-stat-card label="Résolution moyenne" [value]="averageLabel()" hint="Création → résolution" />
+        <app-stat-card data-tour="ma-stat-mine" label="Mes ordres" [value]="activity().mine.length" />
+        <app-stat-card data-tour="ma-stat-progress" label="En cours" [value]="activity().inProgress.length" [tone]="activity().inProgress.length ? 'warn' : 'neutral'" />
+        <app-stat-card data-tour="ma-stat-resolved" label="Résolus" [value]="activity().resolved.length" tone="success" />
+        <app-stat-card data-tour="ma-stat-average" label="Résolution moyenne" [value]="averageLabel()" hint="Création → résolution" />
       </div>
 
-      <section aria-labelledby="in-progress-title">
+      <section aria-labelledby="in-progress-title" data-tour="ma-in-progress">
         <h2 id="in-progress-title">En cours ({{ activity().inProgress.length }})</h2>
         @if (activity().inProgress.length) {
           <ul class="list">
             @for (order of activity().inProgress; track order.id) {
-              <li>
+              <li data-tour="ma-in-progress-item">
                 <a [routerLink]="['/repair-orders', order.id]" [state]="returnState">
                   <span>
                     <strong>{{ order.machineName }}</strong>
@@ -125,7 +128,7 @@ import { MyActivityStore } from '../../my-activity.store';
       </section>
 
       @if (activity().reopened.length) {
-        <section aria-labelledby="reopened-title">
+        <section aria-labelledby="reopened-title" data-tour="ma-reopened">
           <h2 id="reopened-title">Rouverts ({{ activity().reopened.length }})</h2>
           <ul class="list reopened">
             @for (order of activity().reopened; track order.id) {
@@ -144,7 +147,7 @@ import { MyActivityStore } from '../../my-activity.store';
         </section>
       }
 
-      <section aria-labelledby="history-title">
+      <section aria-labelledby="history-title" data-tour="ma-history">
         <h2 id="history-title">Historique des interventions ({{ activity().resolved.length }})</h2>
         <p-table [value]="history()" size="small" [paginator]="history().length > 10" [rows]="10" dataKey="id" [rowTrackBy]="trackById">
           <ng-template #header>
@@ -158,16 +161,16 @@ import { MyActivityStore } from '../../my-activity.store';
           </ng-template>
           <ng-template #body let-row>
             <tr>
-              <td><a [routerLink]="['/repair-orders', row.id]" [state]="returnState">{{ row.machineName }}</a></td>
-              <td class="hide-sm">{{ row.errorCode ? '#' + row.errorCode + ' — ' : '' }}{{ row.report ?? row.description ?? '—' }}</td>
-              <td>
+              <td data-tour="ma-history-machine"><a [routerLink]="['/repair-orders', row.id]" [state]="returnState">{{ row.machineName }}</a></td>
+              <td class="hide-sm" data-tour="ma-history-problem">{{ row.errorCode ? '#' + row.errorCode + ' — ' : '' }}{{ row.report ?? row.description ?? '—' }}</td>
+              <td data-tour="ma-history-status">
                 <app-status-tag kind="ticket" [value]="row.status" />
                 @if (row.inconsistencyDetected) {
                   <span class="muted"> · incohérence</span>
                 }
               </td>
-              <td class="hide-sm muted">{{ row.resolvedAt | date: 'short' }}</td>
-              <td>{{ row.totalSeconds | duration }}</td>
+              <td class="hide-sm muted" data-tour="ma-history-resolved">{{ row.resolvedAt | date: 'short' }}</td>
+              <td data-tour="ma-history-duration">{{ row.totalSeconds | duration }}</td>
             </tr>
           </ng-template>
           <ng-template #emptymessage>
@@ -195,5 +198,6 @@ export class MyActivityPage {
       totalSeconds: orderDurations(order).totalSeconds,
     })),
   );
+  protected readonly tourSteps = buildMyActivityTourSteps;
   protected readonly trackById = (_: number, order: RepairOrder) => order.id;
 }

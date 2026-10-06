@@ -58,6 +58,13 @@ export interface TimelineEntry {
   readonly tone: TimelineTone;
 }
 
+const noticeLabel = (notice: EscalationNotice): string => {
+  if (notice.kind === 'REMINDER') return `Rappel « toujours sans réponse » — ${notice.levelName}`;
+  if (notice.kind === 'RELAUNCH') return `Relance demandée par un responsable — ${notice.levelName}`;
+  const rank = notice.levelNumber !== null ? ` niveau ${notice.levelNumber}` : '';
+  return `Escalade${rank} — ${notice.levelName}${notice.attempt > 1 ? ` (alerte ${notice.attempt})` : ''}`;
+};
+
 /** Chronologie : faits dates de l'ordre + notifications d'escalade reellement envoyees. */
 export const buildTimeline = (order: RepairOrder, notices: readonly EscalationNotice[]): readonly TimelineEntry[] => {
   const durations = orderDurations(order);
@@ -75,8 +82,8 @@ export const buildTimeline = (order: RepairOrder, notices: readonly EscalationNo
     entries.push({
       key: `esc-${notice.id}`,
       at: notice.sentAt,
-      icon: 'pi pi-megaphone',
-      label: `Escalade${notice.levelNumber !== null ? ` niveau ${notice.levelNumber}` : ''} — ${notice.levelName}`,
+      icon: notice.kind === 'ALERT' ? 'pi pi-megaphone' : 'pi pi-replay',
+      label: noticeLabel(notice),
       detail:
         `${notice.channel.toUpperCase()} → ${notice.recipientName ?? 'destinataire inconnu'}` +
         (notice.respondedAt ? ' · a répondu' : ''),

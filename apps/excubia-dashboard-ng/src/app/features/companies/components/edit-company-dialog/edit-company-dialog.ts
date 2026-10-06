@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, effect, inject, input, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, effect, inject, input, output, untracked } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { DialogModule } from 'primeng/dialog';
@@ -113,7 +113,9 @@ export class EditCompanyDialog {
   constructor() {
     effect(() => {
       const company = this.company();
-      if (this.visible()) this.form.reset({ name: company?.name ?? '', isActive: company?.isActive ?? true });
+      if (this.visible()) {
+        untracked(() => this.form.reset({ name: company?.name ?? '', isActive: company?.isActive ?? true }));
+      }
     });
   }
 

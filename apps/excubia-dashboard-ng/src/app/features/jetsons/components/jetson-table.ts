@@ -73,7 +73,7 @@ interface JetsonRow {
       </ng-template>
       <ng-template #body let-row>
         <tr style="height: 56px">
-          <td>
+          <td data-tour="jetson-identity">
             <a class="name" [routerLink]="[row.jetson.id]">{{ row.jetson.label ?? 'Sans nom' }}</a>
             <!-- Matricule COMPLET : c'est la cle d'alignement avec l'appareil. -->
             <div class="matricule">
@@ -81,12 +81,12 @@ interface JetsonRow {
               <app-copy-button [value]="row.jetson.matricule" />
             </div>
           </td>
-          <td><p-tag [value]="row.statusLabel" [severity]="row.statusSeverity" /></td>
-          <td>
+          <td data-tour="jetson-status"><p-tag [value]="row.statusLabel" [severity]="row.statusSeverity" /></td>
+          <td data-tour="jetson-presence">
             <p-tag [value]="row.jetson.online ? 'En ligne' : 'Hors ligne'" [severity]="row.jetson.online ? 'success' : 'secondary'" />
             <div class="muted">{{ row.jetson.lastSignalAt ? (row.jetson.lastSignalAt | relativeTime) : 'jamais' }}</div>
           </td>
-          <td>
+          <td data-tour="jetson-machine">
             @if (row.jetson.machine; as machine) {
               {{ machine.name }}
             } @else {
@@ -94,7 +94,7 @@ interface JetsonRow {
             }
           </td>
           @if (showCompany()) {
-            <td>
+            <td data-tour="jetson-company">
               @if (row.jetson.companyName) {
                 {{ row.jetson.companyName }}
               } @else {
@@ -105,6 +105,7 @@ interface JetsonRow {
           <td>
             <div class="actions">
               <p-button
+                data-tour="jetson-config"
                 icon="pi pi-cog"
                 [text]="true"
                 size="small"
@@ -114,6 +115,7 @@ interface JetsonRow {
               />
               @if (canDelete()) {
                 <p-button
+                  data-tour="jetson-delete"
                   icon="pi pi-trash"
                   [text]="true"
                   size="small"

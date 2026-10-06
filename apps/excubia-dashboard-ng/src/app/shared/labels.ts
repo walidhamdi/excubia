@@ -48,6 +48,9 @@ export const TICKET_STATUS: Table = {
 /** Statuts d'un ordre encore a traiter. */
 export const OPEN_TICKET_STATUSES: readonly string[] = ['OPEN', 'ASSIGNED', 'IN_PROGRESS', 'REOPENED'];
 
+/** Statuts d'un ordre que personne n'a encore pris en charge — pastille du menu. */
+export const UNTAKEN_TICKET_STATUSES: readonly string[] = ['OPEN', 'REOPENED'];
+
 /** `Priority` */
 export const PRIORITY: Table = {
   LOW: { label: 'Basse', severity: 'secondary' },

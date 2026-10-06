@@ -50,3 +50,24 @@ export interface HeartbeatDto {
   readonly matricule: string;
   readonly machine: { readonly id: string } | null;
 }
+
+/** `GET /ml/status` (ml-metrics.service.ts#status). */
+export interface MlStatusDto {
+  readonly scoringEnabled: boolean;
+  readonly mode: string;
+  readonly sidecar: {
+    readonly status: 'not_configured' | 'unreachable' | 'model_unavailable' | 'not_answering' | 'ok';
+    readonly url: string;
+    readonly modelVersion: string | null;
+    readonly probeLatencyMs: number | null;
+    readonly error: string | null;
+    readonly checkedAt: string;
+  };
+  readonly breaker: {
+    readonly open: boolean;
+    readonly openUntil: string | null;
+    readonly consecutiveFailures: number;
+  };
+  readonly lastScoredWindowAt: string | null;
+  readonly unscoredWindows: { readonly count: number; readonly sinceMinutes: number };
+}

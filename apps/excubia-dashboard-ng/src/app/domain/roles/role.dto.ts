@@ -8,6 +8,7 @@ export interface AccessRoleDto {
   readonly isSystem: boolean;
   readonly scopeKind: string;
   readonly permissions: readonly string[];
+  readonly customized?: boolean;
   readonly userCount: number;
 }
 

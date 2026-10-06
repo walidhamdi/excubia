@@ -12,15 +12,17 @@ const DISMISS_LABEL = "J'ai compris, ne plus afficher";
  * presenter et se souvenir du choix de l'utilisateur.
  *
  * Demarrage automatique : arme a chaque connexion (`armAutoStart`, appele par
- * l'effect de redirection apres login — pas a la restauration de session),
- * consomme par la page concernee. Il se repete a chaque connexion tant que
- * l'utilisateur n'a pas coche "J'ai compris" ; fermer ou terminer la visite
- * ne suffit pas. Ce choix est memorise par navigateur ET par utilisateur.
+ * l'effect de redirection apres login — pas a la restauration de session).
+ * Chaque page lance alors SA visite a sa premiere visite de la session (voir
+ * `TourButton`). Cela se repete a chaque connexion tant que l'utilisateur n'a
+ * pas coche "J'ai compris" pour cette page ; fermer ou terminer la visite ne
+ * suffit pas. Ce choix est memorise par navigateur ET par utilisateur.
  */
 @Injectable({ providedIn: 'root' })
 export class TourService {
   private readonly auth = inject(AuthFacade);
   private autoStartArmed = false;
+  private readonly startedThisSession = new Set<string>();
 
   private readonly baseConfig: Config = {
     showProgress: true,
@@ -36,12 +38,16 @@ export class TourService {
   /** A appeler juste apres une connexion reussie. */
   armAutoStart(): void {
     this.autoStartArmed = true;
+    this.startedThisSession.clear();
   }
 
-  /** Vrai une seule fois apres la connexion, et seulement si la visite n'a pas ete ecartee. */
+  /**
+   * Vrai une seule fois par visite et par connexion (premier passage sur la
+   * page), et seulement si l'utilisateur ne l'a pas ecartee.
+   */
   consumeAutoStart(tourId: string): boolean {
-    if (!this.autoStartArmed) return false;
-    this.autoStartArmed = false;
+    if (!this.autoStartArmed || this.startedThisSession.has(tourId)) return false;
+    this.startedThisSession.add(tourId);
     return !this.isDismissed(tourId);
   }
 

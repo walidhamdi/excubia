@@ -159,6 +159,8 @@ export const toEscalationNotice = (dto: EscalationNotificationDto): EscalationNo
   id: dto.id,
   levelNumber: dto.level?.level ?? null,
   levelName: dto.level?.name ?? 'Niveau inconnu',
+  kind: dto.kind === 'REMINDER' || dto.kind === 'RELAUNCH' ? dto.kind : 'ALERT',
+  attempt: dto.attempt ?? 1,
   channel: dto.channel,
   recipientName: dto.user?.name ?? null,
   sentAt: dto.sentAt,

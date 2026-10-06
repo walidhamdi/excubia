@@ -104,7 +104,11 @@ import { displayState } from '../../machine-display';
   template: `
     @for (group of view(); track group.key) {
       <section class="group" [attr.aria-label]="group.title">
-        <h2 class="group__title" [class.group__title--unassigned]="group.unassigned">
+        <h2
+          class="group__title"
+          [class.group__title--unassigned]="group.unassigned"
+          data-tour="machines-group"
+        >
           <i
             [class]="group.unassigned ? 'pi pi-exclamation-triangle' : 'pi pi-map-marker'"
             aria-hidden="true"
@@ -114,7 +118,7 @@ import { displayState } from '../../machine-display';
         </h2>
 
         @for (row of group.rows; track row.machine.id) {
-          <article class="machine">
+          <article class="machine" data-tour="machine-row">
             <div class="machine__main">
               <a class="machine__name" [routerLink]="[row.machine.id]">{{ row.machine.name }}</a>
               <div class="machine__meta">
@@ -122,30 +126,37 @@ import { displayState } from '../../machine-display';
                 {{ row.machine.line ?? '—' }}
               </div>
               <div class="machine__badges">
-                <app-status-tag [kind]="row.state.kind" [value]="row.state.value" />
+                <app-status-tag
+                  data-tour="machine-state"
+                  [kind]="row.state.kind"
+                  [value]="row.state.value"
+                />
                 @if (row.machine.jetson; as jetson) {
                   <p-tag
+                    data-tour="machine-jetson"
                     [value]="
                       'Boîtier ' + jetson.label + (jetson.online ? ' · en ligne' : ' · hors ligne')
                     "
                     [severity]="jetson.online ? 'info' : 'secondary'"
                   />
                 } @else {
-                  <p-tag value="Aucun boîtier branché" severity="warn" />
+                  <p-tag data-tour="machine-jetson" value="Aucun boîtier branché" severity="warn" />
                 }
                 @if (row.machine.technicians.length > 0) {
                   <p-tag
+                    data-tour="machine-technicians"
                     [value]="row.machine.technicians.length + ' technicien(s)'"
                     severity="secondary"
                   />
                 }
               </div>
-              <div class="machine__matricule">matricule {{ row.machine.matricule }}</div>
+              <div class="machine__matricule" data-tour="machine-matricule">matricule {{ row.machine.matricule }}</div>
             </div>
 
             <div class="machine__actions">
               @if (canAssign()) {
                 <p-button
+                  data-tour="machine-assign"
                   icon="pi pi-users"
                   severity="secondary"
                   [text]="true"
@@ -156,6 +167,7 @@ import { displayState } from '../../machine-display';
               }
               @if (canDelete()) {
                 <p-button
+                  data-tour="machine-delete"
                   icon="pi pi-trash"
                   severity="danger"
                   [text]="true"
@@ -165,6 +177,7 @@ import { displayState } from '../../machine-display';
                 />
               }
               <a
+                data-tour="machine-open"
                 class="p-button p-button-text p-button-sm p-button-icon-only"
                 [routerLink]="[row.machine.id]"
                 [attr.aria-label]="'Ouvrir la fiche de ' + row.machine.name"

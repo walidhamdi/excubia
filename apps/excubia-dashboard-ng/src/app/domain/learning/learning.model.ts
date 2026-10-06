@@ -2,13 +2,15 @@ import type { LearningMode } from '@domain/machines/machine.model';
 
 export type { LearningMode };
 
-/** Ordre de progression d'une machine : observer, faire valider, puis alerter. */
-export const LEARNING_MODES: readonly LearningMode[] = ['SHADOW', 'VALIDATION', 'ACTIVE'];
+/**
+ * Modes proposes a l'ecran : observer, puis alerter. `VALIDATION` existe cote
+ * serveur mais s'y comporte comme `ACTIVE` ; on ne le propose plus.
+ */
+export const LEARNING_MODES = ['SHADOW', 'ACTIVE'] as const satisfies readonly LearningMode[];
 
 /** Ce que chaque mode fait concretement — affiche sous le selecteur. */
-export const LEARNING_MODE_HINTS: Readonly<Record<LearningMode, string>> = {
+export const LEARNING_MODE_HINTS: Readonly<Record<(typeof LEARNING_MODES)[number], string>> = {
   SHADOW: 'Observe seulement, aucune alerte.',
-  VALIDATION: 'Alertes émises, soumises à validation.',
   ACTIVE: 'Seuils appliqués, escalade déclenchée.',
 };
 

@@ -13,10 +13,12 @@ const SCOPES: readonly RoleScopeKind[] = ['PLATFORM', 'COMPANY', 'ASSIGNED_ONLY'
 
 export const toAccessRole = (dto: AccessRoleDto): AccessRole => ({
   id: dto.id,
+  slug: dto.slug,
   name: dto.name,
   description: dto.description?.trim() || null,
   companyId: dto.companyId,
   isSystem: dto.isSystem,
+  customized: dto.customized ?? false,
   // Portee inconnue (serveur plus recent) : on retombe sur la plus etroite
   // des portees larges plutot que d'afficher une valeur brute.
   scopeKind: SCOPES.includes(dto.scopeKind as RoleScopeKind) ? (dto.scopeKind as RoleScopeKind) : 'COMPANY',

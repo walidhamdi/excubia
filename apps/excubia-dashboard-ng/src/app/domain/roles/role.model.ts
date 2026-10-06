@@ -10,13 +10,24 @@ export const ROLE_SCOPE_LABELS: Readonly<Record<RoleScopeKind, string>> = {
   ASSIGNED_ONLY: 'Ses machines assignées',
 };
 
+/** Slug du role systeme verrouille : il detient toujours tout le catalogue. */
+export const SUPER_ADMIN_ROLE_SLUG = 'super_admin';
+
 export interface AccessRole {
   readonly id: string;
+  /** Cle stable des roles systeme (`supervisor`, …). */
+  readonly slug: string;
   readonly name: string;
   readonly description: string | null;
   readonly companyId: string | null;
-  /** Defini par le code, resynchronise a chaque demarrage : non modifiable. */
+  /**
+   * Defini par le code, commun a toutes les societes. Seul un SUPER_ADMIN en
+   * modifie les permissions (jamais celles de Super Admin) ; nom et portee
+   * restent ceux du code.
+   */
   readonly isSystem: boolean;
+  /** Role systeme dont les permissions different de celles du code. */
+  readonly customized: boolean;
   readonly scopeKind: RoleScopeKind;
   readonly permissions: readonly string[];
   readonly userCount: number;

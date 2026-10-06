@@ -65,6 +65,9 @@ import { ROLE_SCOPE_LABELS, type AccessRole } from '@domain/roles/role.model';
       </h3>
       <p-tag [value]="scopeLabel()" [severity]="role().scopeKind === 'PLATFORM' ? 'danger' : 'info'" />
       <p-tag [value]="holders()" [severity]="role().userCount ? 'success' : 'secondary'" />
+      @if (role().customized) {
+        <p-tag value="Modifié" severity="warn" />
+      }
       @if (contested()) {
         <p-tag [value]="contested() + ' droit(s) hérité(s)'" severity="warn" />
       }
@@ -79,7 +82,7 @@ import { ROLE_SCOPE_LABELS, type AccessRole } from '@domain/roles/role.model';
             [ariaLabel]="'Dupliquer le rôle ' + role().name"
             (onClick)="duplicate.emit()"
           />
-          @if (!role().isSystem) {
+          @if (canEdit()) {
             <p-button
               icon="pi pi-pencil"
               size="small"
@@ -88,6 +91,18 @@ import { ROLE_SCOPE_LABELS, type AccessRole } from '@domain/roles/role.model';
               [ariaLabel]="'Modifier le rôle ' + role().name"
               (onClick)="edit.emit()"
             />
+          }
+          @if (canEdit() && role().customized) {
+            <p-button
+              icon="pi pi-undo"
+              size="small"
+              severity="secondary"
+              [text]="true"
+              [ariaLabel]="'Rétablir les permissions par défaut du rôle ' + role().name"
+              (onClick)="reset.emit()"
+            />
+          }
+          @if (!role().isSystem) {
             <p-button
               icon="pi pi-trash"
               size="small"
@@ -124,10 +139,13 @@ export class RoleCard {
   readonly canManage = input(false);
   /** Dupliquer = creer : un SUPER_ADMIN doit d'abord designer la societe cible. */
   readonly canDuplicate = input(true);
+  /** Decide par la page : un role systeme ne se modifie que par un SUPER_ADMIN. */
+  readonly canEdit = input(false);
 
   readonly edit = output<void>();
   readonly duplicate = output<void>();
   readonly remove = output<void>();
+  readonly reset = output<void>();
 
   protected readonly scopeLabel = computed(() => ROLE_SCOPE_LABELS[this.role().scopeKind]);
   protected readonly holders = computed(() => {

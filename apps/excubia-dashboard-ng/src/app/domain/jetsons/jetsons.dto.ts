@@ -65,3 +65,11 @@ export interface JetsonCommandResultDto {
   readonly reason?: string;
   readonly detail?: string;
 }
+
+/** Charge utile socket `jetson:presence` (mqtt-gateway/events.gateway.ts). */
+export interface JetsonPresenceDto {
+  readonly id: string;
+  readonly matricule: string;
+  readonly online: boolean;
+  readonly lastSignalAt: string | null;
+}

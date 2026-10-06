@@ -173,6 +173,12 @@ export type RoleEditorMode = 'create' | 'edit' | 'duplicate';
       [header]="header()"
     >
       <form [formGroup]="form" (ngSubmit)="submit()">
+        @if (systemEdit()) {
+          <p-message severity="info">
+            Rôle de base : la modification s'applique uniquement à cette société. Son nom et sa portée restent ceux
+            définis par le code.
+          </p-message>
+        }
         <div class="grid">
           <div class="field">
             <label for="roleName">Nom du rôle</label>
@@ -303,6 +309,9 @@ export class RoleEditorDialog {
   /** Hors du FormGroup : une matrice de ~60 cases se pilote mieux comme un ensemble. */
   private readonly selected = signal<readonly string[]>([]);
 
+  /** Role systeme : seules les permissions et la description changent. */
+  protected readonly systemEdit = computed(() => this.mode() === 'edit' && !!this.source()?.isSystem);
+
   protected readonly header = computed(() => {
     const source = this.source();
     switch (this.mode()) {
@@ -395,5 +404,9 @@ export class RoleEditorDialog {
       scopeKind: source && source.scopeKind !== 'PLATFORM' ? source.scopeKind : 'COMPANY',
     });
     this.selected.set(source ? [...source.permissions] : []);
+    for (const control of [this.form.controls.name, this.form.controls.scopeKind]) {
+      if (this.systemEdit()) control.disable();
+      else control.enable();
+    }
   }
 }

@@ -81,7 +81,7 @@ import { DurationPipe } from '@shared/pipes/duration.pipe';
     <div class="head">
       <div>
         <span class="name">{{ item.machineName }}</span>
-        <div class="meta">
+        <div class="meta" data-tour="jetson-meta">
           {{ item.zone ?? 'Sans zone' }} · {{ item.matricule }} · IP {{ item.ip ?? '—' }}
           @if (item.registeredAt) {
             · enregistré le {{ item.registeredAt | date: 'dd/MM/yyyy' }}
@@ -91,36 +91,36 @@ import { DurationPipe } from '@shared/pipes/duration.pipe';
       <div class="tags">
         @if (vitals(); as v) {
           @if (v.online) {
-            <p-tag severity="success" [value]="'En ligne · ' + v.ageSeconds + ' s'" />
+            <p-tag data-tour="jetson-presence" severity="success" [value]="'En ligne · ' + v.ageSeconds + ' s'" />
           } @else {
-            <p-tag severity="danger" [value]="'Hors ligne · ' + (v.ageSeconds | duration)" />
+            <p-tag data-tour="jetson-presence" severity="danger" [value]="'Hors ligne · ' + (v.ageSeconds | duration)" />
           }
         } @else {
-          <p-tag severity="secondary" value="Aucun heartbeat" />
+          <p-tag data-tour="jetson-presence" severity="secondary" value="Aucun heartbeat" />
         }
-        <app-status-tag kind="machine" [value]="item.machineStatus" />
+        <app-status-tag data-tour="jetson-machine-status" kind="machine" [value]="item.machineStatus" />
       </div>
     </div>
 
     @if (vitals(); as v) {
       <dl class="vitals">
-        <div>
+        <div data-tour="jetson-uptime">
           <dt>Uptime</dt>
           <dd>{{ v.uptimeSeconds | duration }}</dd>
         </div>
-        <div>
+        <div data-tour="jetson-temp">
           <dt>Température</dt>
           <dd [class]="'lvl-' + v.tempLevel">
             {{ v.cpuTempC === null ? '—' : (v.cpuTempC | number: '1.1-1') + ' °C' }}
           </dd>
         </div>
-        <div>
+        <div data-tour="jetson-cpu">
           <dt>CPU</dt>
           <dd [class]="'lvl-' + v.cpuLevel">
             {{ v.cpuPercent === null ? '—' : (v.cpuPercent | number: '1.0-1') + ' %' }}
           </dd>
         </div>
-        <div>
+        <div data-tour="jetson-memory">
           <dt>Mémoire</dt>
           <dd [class]="'lvl-' + v.memoryLevel">
             {{ v.memoryPercent === null ? '—' : (v.memoryPercent | number: '1.0-1') + ' %' }}
@@ -129,7 +129,7 @@ import { DurationPipe } from '@shared/pipes/duration.pipe';
       </dl>
     }
 
-    <div class="tags">
+    <div class="tags" [attr.data-tour]="sensors().length ? 'jetson-sensors' : null">
       @for (sensor of sensors(); track sensor) {
         <p-tag severity="secondary" [value]="sensor" />
       }
@@ -142,7 +142,7 @@ import { DurationPipe } from '@shared/pipes/duration.pipe';
         }
       }
       @if (item.ip) {
-        <a [href]="'http://' + item.ip + ':8080'" target="_blank" rel="noopener noreferrer"
+        <a data-tour="jetson-link" [href]="'http://' + item.ip + ':8080'" target="_blank" rel="noopener noreferrer"
           >Interface du boîtier ↗</a
         >
       }

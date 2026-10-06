@@ -71,18 +71,21 @@ import { EscalationStore } from '../../escalation.store';
   `,
   template: `
     <app-escalation-coverage-panel
+      data-tour="escalation-coverage"
       [coverage]="store.coverage()"
       [failureMessage]="store.coverageFailure()?.message ?? null"
       (retry)="store.loadCoverage(null)"
     />
 
     <div class="toolbar">
-      <p class="intro">
-        Chaque niveau prévient ses destinataires, puis attend son délai avant de passer au suivant. Les délais
-        se comptent depuis l'ouverture de l'ordre de réparation.
+      <p class="intro" data-tour="escalation-intro">
+        Le niveau 1 est alerté dès l'ouverture de l'ordre de réparation. Sans prise en charge, chaque niveau
+        est réalerté après son attente autant de fois que prévu, en relançant les niveaux précédents, puis
+        l'escalade passe au niveau suivant.
       </p>
       @if (canManage()) {
         <p-button
+          data-tour="escalation-add"
           label="Ajouter une règle"
           icon="pi pi-plus"
           [disabled]="tenant.requiresCompanySelection()"
@@ -100,13 +103,14 @@ import { EscalationStore } from '../../escalation.store';
     } @else {
       @for (group of store.groups(); track group.key) {
         <section [attr.aria-labelledby]="'group-' + $index">
-          <h2 [id]="'group-' + $index">{{ group.label }}</h2>
+          <h2 [id]="'group-' + $index" data-tour="escalation-group">{{ group.label }}</h2>
           @if (group.hint) {
             <div class="group-hint">{{ group.hint }}</div>
           }
           <div class="rules">
             @for (rule of group.rules; track rule.id) {
               <app-escalation-rule-card
+                data-tour="escalation-rule"
                 [rule]="rule"
                 [recipientNames]="store.recipientNames()"
                 [recipientsKnown]="!store.recipientsUnavailable()"

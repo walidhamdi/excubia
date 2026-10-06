@@ -44,14 +44,14 @@ export class AnalyticsApi {
   }
 
   /**
-   * Nombre d'ordres encore a traiter.
+   * Nombre d'ordres dans `statuses` — par defaut, ceux encore a traiter.
    *
    * Le filtre `status` n'accepte qu'une valeur : une requete par statut, en
    * parallele, chacune reduite a une ligne — seul `totalOrders` est lu.
    */
-  openRepairOrderCount(): Observable<number> {
+  openRepairOrderCount(statuses: readonly string[] = OPEN_TICKET_STATUSES): Observable<number> {
     return forkJoin(
-      OPEN_TICKET_STATUSES.map((status) =>
+      statuses.map((status) =>
         this.http
           .get<GroupedOrdersDto>(
             '/repair-orders/grouped',

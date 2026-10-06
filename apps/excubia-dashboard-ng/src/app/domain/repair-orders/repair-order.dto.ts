@@ -91,6 +91,9 @@ export interface EscalationNotificationDto {
   readonly sentAt: string;
   readonly responded?: boolean | null;
   readonly respondedAt?: string | null;
+  /** ALERT (niveau courant), REMINDER (rappel a un niveau inferieur), RELAUNCH (relance demandee). */
+  readonly kind?: string | null;
+  readonly attempt?: number | null;
   readonly level?: { readonly name: string; readonly level: number; readonly delayMinutes: number } | null;
   readonly user?: { readonly id: string; readonly name: string } | null;
 }

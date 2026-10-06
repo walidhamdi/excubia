@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
+import { BadgeModule } from 'primeng/badge';
 import { ButtonModule } from 'primeng/button';
 import { TagModule } from 'primeng/tag';
 import { TooltipModule } from 'primeng/tooltip';
@@ -26,7 +27,7 @@ const CONNECTION: Readonly<Record<RealtimeStatus, { label: string; tone: string 
 @Component({
   selector: 'app-topbar',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [ButtonModule, TagModule, TooltipModule, CompanySwitcher, Clock],
+  imports: [BadgeModule, ButtonModule, TagModule, TooltipModule, CompanySwitcher, Clock],
   styles: `
     :host {
       display: flex;
@@ -114,6 +115,19 @@ const CONNECTION: Readonly<Record<RealtimeStatus, { label: string; tone: string 
         [pTooltip]="connection().label"
         tooltipPosition="bottom"
       ></span>
+      @if (showTickets()) {
+        <p-button
+          icon="pi pi-bell"
+          severity="secondary"
+          [text]="true"
+          [badge]="newTickets() > 0 ? '' + newTickets() : undefined"
+          badgeSeverity="success"
+          [ariaLabel]="newTickets() + ' ordres de réparation non pris en charge'"
+          [pTooltip]="newTickets() + ' ordres non pris en charge'"
+          tooltipPosition="bottom"
+          (onClick)="ticketsOpened.emit()"
+        />
+      }
       <p-button
         [icon]="dark() ? 'pi pi-sun' : 'pi pi-moon'"
         severity="secondary"
@@ -142,11 +156,14 @@ export class Topbar {
   readonly showCompanySwitcher = input.required<boolean>();
   readonly realtimeStatus = input<RealtimeStatus>('disconnected');
   readonly dark = input(false);
+  readonly showTickets = input(false);
+  readonly newTickets = input(0);
 
   readonly companySelected = output<string | null>();
   readonly logout = output<void>();
   readonly menuToggled = output<void>();
   readonly themeToggled = output<void>();
+  readonly ticketsOpened = output<void>();
 
   protected readonly connection = computed(() => CONNECTION[this.realtimeStatus()]);
 

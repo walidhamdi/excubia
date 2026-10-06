@@ -20,10 +20,17 @@ export interface RealtimeEvents {
   readonly 'machine:state': unknown;
   readonly 'event:new': unknown;
   readonly 'repair-order:new': unknown;
+  readonly 'repair-order:update': unknown;
+  /** L'echelle d'escalade d'un ordre a bouge : `{ repairOrderId, ... }`. */
+  readonly 'escalation:update': unknown;
   readonly 'validation:new': unknown;
   readonly 'validation:answered': unknown;
   readonly 'wake:pending': unknown;
   readonly 'wake:done': unknown;
+  /** Un boitier passe en ligne / hors ligne (fronts seulement). */
+  readonly 'jetson:presence': unknown;
+  /** La liste des detectes a change — signal nu, chacun relit sa vue. */
+  readonly 'jetson:detected': unknown;
   /** Emis seulement si le serveur tourne avec NOTIFICATIONS_ENABLED=true. */
   readonly 'device:detected': unknown;
   readonly 'device:offline': unknown;

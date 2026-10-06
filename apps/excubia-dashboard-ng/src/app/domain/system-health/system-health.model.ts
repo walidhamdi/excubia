@@ -48,6 +48,31 @@ export interface EquippedMachine {
   readonly vitals: JetsonVitals | null;
 }
 
+export type AiLinkStatus =
+  | 'not_configured'
+  | 'unreachable'
+  | 'model_unavailable'
+  | 'not_answering'
+  | 'ok';
+
+/** Le modele IA (sidecar ML) : lie ? repond ? et ce qu'en voit le pipeline. */
+export interface AiHealth {
+  readonly status: AiLinkStatus;
+  readonly level: Level;
+  readonly url: string;
+  readonly modelVersion: string | null;
+  readonly probeLatencyMs: number | null;
+  readonly error: string | null;
+  /** Faux : le pipeline n'appelle pas le modele, quel que soit son etat. */
+  readonly scoringEnabled: boolean;
+  readonly mode: string;
+  /** ISO : scoring reel en pause jusqu'a cette heure. Null = disjoncteur ferme. */
+  readonly breakerOpenUntil: string | null;
+  readonly lastScoredWindowAt: string | null;
+  readonly unscoredCount: number;
+  readonly unscoredSinceMinutes: number;
+}
+
 export interface SystemHealth {
   readonly server: ServerHealth;
   readonly database: DatabaseCounts;
@@ -57,4 +82,6 @@ export interface SystemHealth {
     readonly name: string;
     readonly zone: string | null;
   }[];
+  /** Null : `/ml/status` n'a pas repondu — etat inconnu, pas « en panne ». */
+  readonly ai: AiHealth | null;
 }

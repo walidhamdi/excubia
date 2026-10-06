@@ -128,14 +128,16 @@ import { CopyButton } from './copy-button';
           @if (canAdopt()) {
             <div class="actions">
               <p-button label="Adopter" icon="pi pi-check" size="small" (onClick)="adopt.emit(device)" />
-              <p-button
-                label="Ignorer"
-                size="small"
-                severity="secondary"
-                [text]="true"
-                [disabled]="busy()"
-                (onClick)="dismiss.emit(device.matricule)"
-              />
+              @if (canDismiss()) {
+                <p-button
+                  label="Ignorer"
+                  size="small"
+                  severity="secondary"
+                  [text]="true"
+                  [disabled]="busy()"
+                  (onClick)="dismiss.emit(device.matricule)"
+                />
+              }
             </div>
           }
         </li>
@@ -146,6 +148,8 @@ import { CopyButton } from './copy-button';
 export class DetectedJetsonsPanel {
   readonly devices = input.required<readonly DetectedJetson[]>();
   readonly canAdopt = input(false);
+  /** Ecarter un detecte reste un geste plateforme. */
+  readonly canDismiss = input(false);
   readonly loading = input(false);
   readonly busy = input(false);
 

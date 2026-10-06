@@ -4,7 +4,7 @@ import { TagModule } from 'primeng/tag';
 import { StatusTag } from '@shared/ui/status-tag';
 import {
   CHANNEL_LABELS,
-  formatDelay,
+  formatDuration,
   type EscalationLevel,
   type EscalationRule,
 } from '@domain/escalation/escalation.model';
@@ -112,7 +112,7 @@ interface LevelRow {
   template: `
     <div class="head">
       <div>
-        <div class="title">
+        <div class="title" data-tour="rule-title">
           <h3>{{ rule().name }}</h3>
           @if (rule().isDefault) {
             <p-tag value="Par défaut" severity="warn" />
@@ -127,10 +127,10 @@ interface LevelRow {
             <app-status-tag kind="priority" [value]="rule().priority" />
           }
         </div>
-        <div class="criteria">{{ criteria() }}</div>
+        <div class="criteria" data-tour="rule-criteria">{{ criteria() }}</div>
       </div>
       @if (canManage()) {
-        <div class="actions">
+        <div class="actions" data-tour="rule-actions">
           <p-button label="Niveau" icon="pi pi-plus" size="small" [text]="true" (onClick)="addLevel.emit()" />
           <p-button
             label="Modifier"
@@ -153,26 +153,26 @@ interface LevelRow {
     </div>
 
     @if (!rows().length) {
-      <div class="empty">
+      <div class="empty" data-tour="rule-no-levels">
         Aucun niveau configuré : cette règle peut correspondre à une machine, mais elle ne préviendra personne.
       </div>
     } @else {
       <ol [attr.aria-label]="'Échelle de la règle ' + rule().name">
         @for (row of rows(); track row.level.id) {
           <li>
-            <p-tag [value]="'N' + row.level.level" [severity]="row.level.duplicateRank ? 'warn' : 'info'" />
-            <span class="delay">{{ row.delay }}</span>
-            <span [class.warn]="!row.hasRecipients">
+            <p-tag data-tour="level-rank" [value]="'N' + row.level.level" [severity]="row.level.duplicateRank ? 'warn' : 'info'" />
+            <span class="delay" data-tour="level-delay">{{ row.delay }}</span>
+            <span data-tour="level-recipients" [class.warn]="!row.hasRecipients">
               <i class="pi pi-user muted" aria-hidden="true"></i> {{ row.recipients }}
             </span>
-            <span class="channels" [class.muted]="row.level.channels.length" [class.warn]="!row.level.channels.length">
+            <span class="channels" data-tour="level-channels" [class.muted]="row.level.channels.length" [class.warn]="!row.level.channels.length">
               {{ row.channels }}
               @if (row.level.duplicateRank) {
                 <span class="warn"> · rang en double</span>
               }
             </span>
             @if (canManage()) {
-              <span class="level-actions">
+              <span class="level-actions" data-tour="level-actions">
                 <p-button
                   icon="pi pi-pencil"
                   size="small"
@@ -236,7 +236,10 @@ export class EscalationRuleCard {
       }
       return {
         level,
-        delay: formatDelay(level.delayMinutes),
+        // L'attente suit CHAQUE alerte du niveau ; « ×3 » = trois alertes.
+        delay:
+          (level.maxAttempts > 1 ? `×${level.maxAttempts} · ` : '') +
+          `attente ${formatDuration(level.delayMinutes)}`,
         recipients,
         hasRecipients: level.userIds.length > 0,
         channels: level.channels.length

@@ -14,6 +14,8 @@ import { ErrorState } from '@shared/ui/state-views';
 import type { Zone } from '@domain/zones/zone.model';
 import { ZoneEditorDialog } from '../../components/zone-editor-dialog/zone-editor-dialog';
 import { ZonesStore } from '../../zones.store';
+import { TourButton } from '@core/tour/tour-button';
+import { buildZonesTourSteps } from '../../zones-tour.steps';
 
 /**
  * CRUD des zones — composant CONTENEUR, et page de reference du motif :
@@ -38,6 +40,7 @@ import { ZonesStore } from '../../zones.store';
     PageHeader,
     ErrorState,
     ZoneEditorDialog,
+    TourButton,
   ],
   providers: [ZonesStore],
   styles: `
@@ -55,8 +58,14 @@ import { ZonesStore } from '../../zones.store';
     }
   `,
   template: `
-    <app-page-header title="Zones" [subtitle]="store.entities().length + ' zone(s)'">
+    <app-page-header
+      title="Zones"
+      [subtitle]="store.entities().length + ' zone(s)'"
+      data-tour="zones-header"
+    >
+      <app-tour-button tourId="zones" [steps]="tourSteps" [ready]="tourReady()" />
       <p-button
+        data-tour="zones-create"
         label="Ajouter une zone"
         icon="pi pi-plus"
         [disabled]="!canCreate() || tenant.requiresCompanySelection()"
@@ -65,13 +74,18 @@ import { ZonesStore } from '../../zones.store';
     </app-page-header>
 
     @if (tenant.requiresCompanySelection()) {
-      <p-message severity="warn" text="Sélectionnez une société dans l'en-tête pour pouvoir créer une zone." />
+      <p-message
+        data-tour="zones-company-warning"
+        severity="warn"
+        text="Sélectionnez une société dans l'en-tête pour pouvoir créer une zone."
+      />
     }
 
     <div class="toolbar">
       <p-iconfield>
         <p-inputicon styleClass="pi pi-search" />
         <input
+          data-tour="zones-search"
           pInputText
           type="search"
           placeholder="Rechercher une zone"
@@ -95,17 +109,18 @@ import { ZonesStore } from '../../zones.store';
         </ng-template>
         <ng-template #body let-zone>
           <tr>
-            <td>
+            <td data-tour="zone-name">
               {{ zone.name }}
               @if (zone.companyName) {
                 <p-tag [value]="zone.companyName" severity="secondary" />
               }
             </td>
-            <td>{{ zone.machineCount }}</td>
+            <td data-tour="zone-machines">{{ zone.machineCount }}</td>
             <td>
               <div class="actions">
                 @if (canRename()) {
                   <p-button
+                    data-tour="zone-rename"
                     label="Renommer"
                     severity="secondary"
                     [outlined]="true"
@@ -115,6 +130,7 @@ import { ZonesStore } from '../../zones.store';
                 }
                 @if (canDelete()) {
                   <p-button
+                    data-tour="zone-delete"
                     icon="pi pi-trash"
                     severity="danger"
                     [text]="true"
@@ -158,6 +174,10 @@ export class ZonesPage {
   protected readonly canDelete = this.permissions.can('zone:delete');
 
   protected readonly editorOpen = signal(false);
+
+  protected readonly tourSteps = buildZonesTourSteps;
+  /** Table remplie (ou echec de lecture) : les etapes visent la premiere ligne. */
+  protected readonly tourReady = computed(() => !this.store.loading());
   protected readonly editedZone = signal<Zone | null>(null);
 
   /** p-table attend un tableau mutable ; copie a la frontiere. */

@@ -3,6 +3,7 @@ import type {
   JetsonAssignmentDto,
   JetsonCommandResultDto,
   JetsonDto,
+  JetsonPresenceDto,
   JetsonSensorsDto,
 } from './jetsons.dto';
 import type {
@@ -12,6 +13,7 @@ import type {
   Jetson,
   JetsonAssignment,
   JetsonCommandResult,
+  JetsonPresence,
   JetsonSensorReport,
   JetsonSensorRow,
 } from './jetsons.model';
@@ -52,6 +54,12 @@ export const toJetson = (dto: JetsonDto): Jetson => ({
   health: dto.heartbeat
     ? { uptimeSeconds: dto.heartbeat.uptimeSeconds, cpuTempC: dto.heartbeat.cpuTempC }
     : null,
+});
+
+export const toJetsonPresence = (dto: JetsonPresenceDto): JetsonPresence => ({
+  id: dto.id,
+  online: dto.online,
+  lastSignalAt: dto.lastSignalAt,
 });
 
 export const toDetectedJetson = (dto: DetectedJetsonDto): DetectedJetson => ({

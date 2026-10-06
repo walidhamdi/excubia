@@ -8,7 +8,7 @@ import { AuthFacade } from '@core/state/auth/auth.facade';
 import { TenantFacade } from '@core/state/tenant/tenant.facade';
 import { PermissionService } from '@core/permissions/permission.service';
 import { RealtimeService } from '@core/realtime/realtime.service';
-import { ValidationInbox } from '@core/realtime/validation-inbox.service';
+import { RepairOrderInbox } from '@core/realtime/repair-order-inbox.service';
 import { Sidebar } from '../components/sidebar/sidebar';
 import { Topbar } from '../components/topbar/topbar';
 import { PasswordConfirmDialog } from '../components/password-confirm-dialog/password-confirm-dialog';
@@ -100,6 +100,9 @@ import { NAVIGATION } from '../navigation';
         [showCompanySwitcher]="auth.isSuperAdmin()"
         [realtimeStatus]="realtime.status()"
         [dark]="theme.theme() === 'dark'"
+        [showTickets]="canReadTickets()"
+        [newTickets]="repairInbox.pending()"
+        (ticketsOpened)="router.navigate(['/repair-orders'])"
         (companySelected)="tenant.selectCompany($event)"
         (menuToggled)="drawerOpen.set(true)"
         (themeToggled)="theme.toggle()"
@@ -124,7 +127,9 @@ export class Shell {
   protected readonly realtime = inject(RealtimeService);
   protected readonly theme = inject(ThemeService);
   private readonly permissions = inject(PermissionService);
-  private readonly inbox = inject(ValidationInbox);
+  protected readonly repairInbox = inject(RepairOrderInbox);
+  protected readonly router = inject(Router);
+  protected readonly canReadTickets = this.permissions.can('ticket:read');
 
   protected readonly drawerOpen = signal(false);
 
@@ -139,7 +144,9 @@ export class Shell {
     );
   });
 
-  protected readonly badges = computed(() => ({ validations: this.inbox.pending() }));
+  protected readonly badges = computed(() => ({
+    repairOrders: this.repairInbox.pending(),
+  }));
 
   constructor() {
     // Accessibilite : apres un changement d'ECRAN, le focus va au titre de la
@@ -147,8 +154,7 @@ export class Shell {
     // changement de parametres (filtres dans l'URL) ne deplace rien : il
     // arracherait le focus du champ de recherche.
     let previousPath: string | null = null;
-    inject(Router)
-      .events.pipe(
+    this.router.events.pipe(
         filter((event): event is NavigationEnd => event instanceof NavigationEnd),
         takeUntilDestroyed(inject(DestroyRef)),
       )

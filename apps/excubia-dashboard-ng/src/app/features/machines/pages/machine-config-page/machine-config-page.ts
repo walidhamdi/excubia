@@ -266,6 +266,7 @@ interface TabDefinition {
                 [canBind]="canBindJetson()"
                 [saving]="store.saving()"
                 (bind)="store.bindJetson($event)"
+                (claim)="store.claimJetson($event)"
                 (unbind)="confirmUnbind($event)"
               />
             }

@@ -70,7 +70,7 @@ const PRIORITIES = optionsOf('priority');
   `,
   template: `
     @let f = filters();
-    <div class="field">
+    <div class="field" data-tour="filter-period">
       <span class="label" id="period-label">Période</span>
       <p-selectbutton
         [options]="periods"
@@ -114,7 +114,7 @@ const PRIORITIES = optionsOf('priority');
       </div>
     }
 
-    <div class="field">
+    <div class="field" data-tour="filter-zone">
       <label for="filter-zone">Zone</label>
       <p-select
         inputId="filter-zone"
@@ -129,7 +129,7 @@ const PRIORITIES = optionsOf('priority');
       />
     </div>
 
-    <div class="field">
+    <div class="field" data-tour="filter-machine">
       <label for="filter-machine">Machine</label>
       <p-select
         inputId="filter-machine"
@@ -146,7 +146,7 @@ const PRIORITIES = optionsOf('priority');
     </div>
 
     @if (userOptions().length) {
-      <div class="field">
+      <div class="field" data-tour="filter-user">
         <label for="filter-user">Technicien</label>
         <p-select
           inputId="filter-user"
@@ -163,7 +163,7 @@ const PRIORITIES = optionsOf('priority');
       </div>
     }
 
-    <div class="field">
+    <div class="field" data-tour="filter-priority">
       <label for="filter-priority">Priorité</label>
       <p-select
         inputId="filter-priority"
@@ -180,6 +180,7 @@ const PRIORITIES = optionsOf('priority');
 
     @if (hasEntityFilter()) {
       <p-button
+        data-tour="filter-clear"
         label="Effacer les filtres"
         icon="pi pi-filter-slash"
         size="small"

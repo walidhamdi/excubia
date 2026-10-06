@@ -9,6 +9,10 @@ export interface NavigationItem {
   readonly group: string;
   /** Cle d'un compteur fourni par le conteneur (ex. `validations`). */
   readonly badge?: string;
+  /** Ce que compte la pastille, lu par les lecteurs d'ecran (« 3 ordres… »). */
+  readonly badgeLabel?: string;
+  /** Pastille qui bat : reservee a ce qui attend une action urgente. */
+  readonly pulse?: boolean;
 }
 
 /**
@@ -90,6 +94,34 @@ export interface NavigationItem {
     .label {
       flex: 1 1 auto;
     }
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+    /* Anneau rouge qui s'etend et s'efface : attire l'oeil sans clignoter. */
+    .is-pulsing ::ng-deep .p-badge {
+      animation: badge-pulse 1.6s ease-out infinite;
+    }
+    @keyframes badge-pulse {
+      0% {
+        box-shadow: 0 0 0 0 color-mix(in srgb, var(--p-red-500) 70%, transparent);
+      }
+      70% {
+        box-shadow: 0 0 0 0.5rem color-mix(in srgb, var(--p-red-500) 0%, transparent);
+      }
+      100% {
+        box-shadow: 0 0 0 0 color-mix(in srgb, var(--p-red-500) 0%, transparent);
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .is-pulsing ::ng-deep .p-badge {
+        animation: none;
+      }
+    }
   `,
   template: `
     <div class="brand">
@@ -111,7 +143,15 @@ export interface NavigationItem {
                 <i [class]="item.icon" aria-hidden="true"></i>
                 <span class="label">{{ item.label }}</span>
                 @if (item.badge && (badges()[item.badge] ?? 0) > 0) {
-                  <p-badge [value]="badges()[item.badge]" severity="danger" />
+                  <p-badge
+                    [value]="badges()[item.badge]"
+                    severity="danger"
+                    [class.is-pulsing]="item.pulse"
+                    [attr.aria-hidden]="item.badgeLabel ? 'true' : null"
+                  />
+                  @if (item.badgeLabel) {
+                    <span class="sr-only">{{ badges()[item.badge] }} {{ item.badgeLabel }}</span>
+                  }
                 }
               </a>
             </li>

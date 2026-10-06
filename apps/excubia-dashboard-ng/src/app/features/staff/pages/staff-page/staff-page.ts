@@ -10,6 +10,7 @@ import { TenantFacade } from '@core/state/tenant/tenant.facade';
 import { AuthFacade } from '@core/state/auth/auth.facade';
 import { PermissionService } from '@core/permissions/permission.service';
 import { PasswordConfirmService } from '@core/auth/password-confirm.service';
+import { TourButton } from '@core/tour/tour-button';
 import { PageHeader } from '@shared/ui/page-header';
 import { ErrorState } from '@shared/ui/state-views';
 import type { StaffMember } from '@domain/staff/staff-member.model';
@@ -19,6 +20,7 @@ import {
 } from '../../components/staff-editor-dialog/staff-editor-dialog';
 import { planRoleOnCreate, planRoleOnEdit, roleLabelOf } from '../../staff-roles';
 import { StaffStore } from '../../staff.store';
+import { buildStaffTourSteps } from '../../staff-tour.steps';
 
 /**
  * Personnel d'usine — CONTENEUR, sur le motif de `ZonesPage`.
@@ -41,6 +43,7 @@ import { StaffStore } from '../../staff.store';
     PageHeader,
     ErrorState,
     StaffEditorDialog,
+    TourButton,
   ],
   providers: [StaffStore],
   styles: `
@@ -83,8 +86,10 @@ import { StaffStore } from '../../staff.store';
   `,
   template: `
     <app-page-header title="Personnel" [subtitle]="store.entities().length + ' membre(s)'">
+      <app-tour-button tourId="staff" [steps]="tourSteps" [ready]="!store.loading()" />
       @if (canCreate()) {
         <p-button
+          data-tour="staff-create"
           label="Ajouter un membre"
           icon="pi pi-plus"
           [disabled]="tenant.requiresCompanySelection()"
@@ -95,13 +100,14 @@ import { StaffStore } from '../../staff.store';
 
     @if (tenant.requiresCompanySelection()) {
       <p-message
+        data-tour="staff-company-warning"
         severity="warn"
         text="Sélectionnez une société dans l'en-tête pour pouvoir créer un membre du personnel."
       />
     }
 
     <div class="toolbar">
-      <p-iconfield>
+      <p-iconfield data-tour="staff-search">
         <p-inputicon styleClass="pi pi-search" />
         <input
           pInputText
@@ -117,7 +123,7 @@ import { StaffStore } from '../../staff.store';
     @if (store.failure() && !store.entities().length && !editorOpen()) {
       <app-error-state [message]="store.failure()!.message" (retry)="store.load(null)" />
     } @else {
-      <div class="table-wrap">
+      <div class="table-wrap" data-tour="staff-table">
         <p-table
           [value]="rows()"
           [loading]="store.loading()"
@@ -129,10 +135,10 @@ import { StaffStore } from '../../staff.store';
         >
           <ng-template #header>
             <tr>
-              <th scope="col" pSortableColumn="name">Membre <p-sortIcon field="name" /></th>
-              <th scope="col">Rôle</th>
-              <th scope="col">Zone(s)</th>
-              <th scope="col">Compétences</th>
+              <th scope="col" pSortableColumn="name" data-tour="staff-col-member">Membre <p-sortIcon field="name" /></th>
+              <th scope="col" data-tour="staff-col-role">Rôle</th>
+              <th scope="col" data-tour="staff-col-zones">Zone(s)</th>
+              <th scope="col" data-tour="staff-col-skills">Compétences</th>
               <th scope="col" style="width: 7rem"><span class="p-hidden-accessible">Actions</span></th>
             </tr>
           </ng-template>
@@ -142,7 +148,7 @@ import { StaffStore } from '../../staff.store';
                 <div class="name">
                   {{ member.name }}
                   @if (!member.isActive) {
-                    <p-tag value="Désactivé" severity="danger" />
+                    <p-tag data-tour="staff-disabled" value="Désactivé" severity="danger" />
                   }
                 </div>
                 <div class="email">{{ member.email }}</div>
@@ -172,6 +178,7 @@ import { StaffStore } from '../../staff.store';
                 <div class="actions">
                   @if (canUpdate() || canAssignRole()) {
                     <p-button
+                      data-tour="staff-edit"
                       icon="pi pi-pencil"
                       severity="secondary"
                       [text]="true"
@@ -182,6 +189,7 @@ import { StaffStore } from '../../staff.store';
                   }
                   @if (canDelete() && member.id !== currentUserId()) {
                     <p-button
+                      data-tour="staff-delete"
                       icon="pi pi-trash"
                       severity="danger"
                       [text]="true"
@@ -210,6 +218,7 @@ import { StaffStore } from '../../staff.store';
       [member]="editedMember()"
       [roleOptions]="store.roleOptions()"
       [canAssignRole]="canAssignRole()"
+      [rolesUnavailable]="store.rolesUnavailable()"
       [canEditProfile]="editedMember() ? canUpdate() : true"
       [zoneOptions]="store.zoneOptions()"
       [skillCatalog]="store.skillCatalog()"
@@ -236,6 +245,7 @@ export class StaffPage {
   protected readonly currentUserId = computed(() => this.auth.user()?.id ?? null);
 
   protected readonly editorOpen = signal(false);
+  protected readonly tourSteps = buildStaffTourSteps;
   protected readonly editedMember = signal<StaffMember | null>(null);
 
   /** p-table attend un tableau mutable ; copie a la frontiere. */

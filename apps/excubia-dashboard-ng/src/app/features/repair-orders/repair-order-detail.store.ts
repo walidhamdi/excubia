@@ -1,10 +1,28 @@
 import { computed, inject } from '@angular/core';
-import { patchState, signalStore, withComputed, withMethods, withState } from '@ngrx/signals';
+import { patchState, signalStore, withComputed, withHooks, withMethods, withState } from '@ngrx/signals';
 import { rxMethod } from '@ngrx/signals/rxjs-interop';
 import { tapResponse } from '@ngrx/operators';
-import { catchError, concatMap, forkJoin, from, map, of, pipe, switchMap, tap, toArray, type Observable } from 'rxjs';
+import {
+  catchError,
+  concatMap,
+  debounceTime,
+  filter,
+  forkJoin,
+  from,
+  map,
+  merge,
+  of,
+  pipe,
+  switchMap,
+  tap,
+  toArray,
+  type Observable,
+} from 'rxjs';
 import { RepairOrdersApi } from '@domain/repair-orders/repair-orders.api';
 import { UploadsApi } from '@domain/uploads/uploads.api';
+import { EscalationApi } from '@domain/escalation/escalation.api';
+import type { EscalationStatus } from '@domain/escalation/escalation.model';
+import { RealtimeService } from '@core/realtime/realtime.service';
 import { StaffApiService } from '@domain/staff/staff-api.service';
 import type { StaffMember } from '@domain/staff/staff-member.model';
 import { pickKnowledgeSuggestion, previousFixesFor } from '@domain/repair-orders/repair-order.mapper';
@@ -35,6 +53,8 @@ interface DetailState extends MutationState {
   loadFailure: ApiFailure | null;
   notFound: boolean;
   notices: readonly EscalationNotice[];
+  /** Etat vivant de l'echelle. Null = indisponible (erreur, aucune regle). */
+  escalation: EscalationStatus | null;
   knowledge: KnowledgeSuggestion | null;
   fixes: readonly PreviousFix[];
   extrasLoading: boolean;
@@ -50,6 +70,7 @@ const initialState: DetailState = {
   loadFailure: null,
   notFound: false,
   notices: [],
+  escalation: null,
   knowledge: null,
   fixes: [],
   extrasLoading: false,
@@ -77,6 +98,7 @@ export const RepairOrderDetailStore = signalStore(
       store,
       api = inject(RepairOrdersApi),
       uploads = inject(UploadsApi),
+      escalationApi = inject(EscalationApi),
       staff = inject(StaffApiService),
       permissions = inject(PermissionService),
       notifications = inject(NotificationService),
@@ -85,11 +107,23 @@ export const RepairOrderDetailStore = signalStore(
       const canReadEscalation = permissions.can('escalation:read');
       const canReadKnowledge = permissions.can('knowledge:read');
 
+      const escalationOf = (orderId: string) =>
+        escalationApi.ticketStatus(orderId).pipe(catchError(() => of(null)));
+
+      /** Panneau d'escalade seul : un evenement temps reel ne recharge pas tout l'ordre. */
+      const refreshEscalation = rxMethod<string>(
+        pipe(
+          switchMap((orderId) => escalationOf(orderId)),
+          tap((escalation) => patchState(store, { escalation })),
+        ),
+      );
+
       const loadExtras = rxMethod<RepairOrder>(
         pipe(
           tap(() => patchState(store, { extrasLoading: true })),
           switchMap((order) =>
             forkJoin({
+              escalation: escalationOf(order.id),
               notices: canReadEscalation()
                 ? api.escalationHistory(order.id).pipe(catchError(() => of([] as readonly EscalationNotice[])))
                 : of([] as readonly EscalationNotice[]),
@@ -148,6 +182,7 @@ export const RepairOrderDetailStore = signalStore(
       return {
         load: rxMethod<string>(tap((orderId) => load({ id: orderId, silent: false }))),
         reload,
+        refreshEscalation,
 
         loadUsers: rxMethod<void>(
           pipe(
@@ -197,4 +232,25 @@ export const RepairOrderDetailStore = signalStore(
       };
     },
   ),
+  withHooks({
+    onInit(store) {
+      // L'echelle bouge sans que personne ne touche a l'ordre (rappel,
+      // passage au niveau suivant, refus d'un technicien) : on suit le temps
+      // reel pour CET ordre.
+      const realtime = inject(RealtimeService);
+      const forThisOrder = (payload: unknown): boolean => {
+        const record = (payload ?? {}) as { repairOrderId?: unknown; id?: unknown };
+        const id = store.orderId();
+        return !!id && (record.repairOrderId === id || record.id === id);
+      };
+      store.refreshEscalation(
+        merge(realtime.on('escalation:update'), realtime.on('repair-order:update')).pipe(
+          filter(forThisOrder),
+          debounceTime(300),
+          map(() => store.orderId() ?? ''),
+          filter(Boolean),
+        ),
+      );
+    },
+  }),
 );

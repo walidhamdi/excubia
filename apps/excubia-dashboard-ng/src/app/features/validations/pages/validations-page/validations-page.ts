@@ -2,10 +2,12 @@ import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/c
 import { TabsModule } from 'primeng/tabs';
 import { BadgeModule } from 'primeng/badge';
 import { PageHeader } from '@shared/ui/page-header';
+import { TourButton } from '@core/tour/tour-button';
 import { EmptyState, ErrorState, LoadingState } from '@shared/ui/state-views';
 import type { AnswerCommand, ValidationTab } from '@domain/validations/validation.model';
 import { ValidationRequestCard } from '../../components/validation-request-card/validation-request-card';
 import { ValidationsStore } from '../../validations.store';
+import { buildValidationsTourSteps } from '../../validations-tour.steps';
 
 interface TabDef {
   readonly id: ValidationTab;
@@ -36,7 +38,7 @@ const EMPTY_MESSAGES: Readonly<Record<ValidationTab, string>> = {
 @Component({
   selector: 'app-validations-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [TabsModule, BadgeModule, PageHeader, EmptyState, ErrorState, LoadingState, ValidationRequestCard],
+  imports: [TabsModule, BadgeModule, PageHeader, TourButton, EmptyState, ErrorState, LoadingState, ValidationRequestCard],
   providers: [ValidationsStore],
   styles: `
     p-tabs {
@@ -54,12 +56,14 @@ const EMPTY_MESSAGES: Readonly<Record<ValidationTab, string>> = {
     }
   `,
   template: `
-    <app-page-header title="Demandes de validation" [subtitle]="subtitle()" />
+    <app-page-header data-tour="va-header" title="Demandes de validation" [subtitle]="subtitle()">
+      <app-tour-button tourId="validations" [steps]="tourSteps" [ready]="store.loaded()" />
+    </app-page-header>
 
     <p-tabs [value]="store.tab()" (valueChange)="selectTab($event)" [scrollable]="true">
       <p-tablist>
         @for (tab of tabs; track tab.id) {
-          <p-tab [value]="tab.id">
+          <p-tab [value]="tab.id" [attr.data-tour]="'va-tab-' + tab.id">
             {{ tab.label }}
             <p-badge
               [value]="store.counts()[tab.id]"
@@ -75,11 +79,12 @@ const EMPTY_MESSAGES: Readonly<Record<ValidationTab, string>> = {
     } @else if (!store.loaded()) {
       <app-loading-state [rows]="3" />
     } @else if (!store.rows().length) {
-      <app-empty-state [message]="emptyMessage()" icon="pi pi-check-circle" />
+      <app-empty-state data-tour="va-empty" [message]="emptyMessage()" icon="pi pi-check-circle" />
     } @else {
       <div class="list" aria-live="polite">
         @for (row of store.rows(); track row.request.id) {
           <app-validation-request-card
+            data-tour="va-card"
             [request]="row.request"
             [answerable]="row.answerable"
             [sending]="store.answeringId() === row.request.id"
@@ -94,6 +99,7 @@ const EMPTY_MESSAGES: Readonly<Record<ValidationTab, string>> = {
 export class ValidationsPage {
   protected readonly store = inject(ValidationsStore);
   protected readonly tabs = TABS;
+  protected readonly tourSteps = buildValidationsTourSteps;
 
   protected readonly subtitle = computed(() =>
     this.store.companyView()

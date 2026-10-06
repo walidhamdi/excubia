@@ -94,7 +94,9 @@ export class LevelEditorDialog {
           id: level?.id ?? null,
           name: level?.name ?? `Niveau ${rank}`,
           level: level?.level ?? rank,
-          delayMinutes: level?.delayMinutes ?? 10 * rank,
+          delayMinutes: level?.delayMinutes ?? 10,
+          maxAttempts: level?.maxAttempts ?? 1,
+          remindPrevious: level?.remindPrevious ?? true,
           channels: [...(level?.channels ?? ['push'])],
           userIds: [...(level?.userIds ?? [])],
         });
@@ -116,6 +118,8 @@ export class LevelEditorDialog {
       name: value.name.trim() || `Niveau ${value.level}`,
       level: Number(value.level),
       delayMinutes: Number(value.delayMinutes),
+      maxAttempts: Number(value.maxAttempts),
+      remindPrevious: value.remindPrevious,
       channels: value.channels,
       userIds: value.userIds,
     });

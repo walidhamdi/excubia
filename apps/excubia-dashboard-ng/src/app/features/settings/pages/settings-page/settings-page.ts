@@ -1,10 +1,14 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
-import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { MessageModule } from 'primeng/message';
+import { TourButton, waitFor } from '@core/tour/tour-button';
 import { PermissionService } from '@core/permissions/permission.service';
 import { TenantFacade } from '@core/state/tenant/tenant.facade';
 import { PageHeader } from '@shared/ui/page-header';
 import { SETTINGS_SECTIONS } from '../../settings-sections';
+import { buildSettingsTourSteps } from '../../settings-tour.steps';
+
+const ESCALATION_WAIT_MS = 10_000;
 
 /**
  * Cadre des Reglages : en-tete, onglets (liens de route) et section courante.
@@ -17,7 +21,7 @@ import { SETTINGS_SECTIONS } from '../../settings-sections';
 @Component({
   selector: 'app-settings-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [RouterOutlet, RouterLink, RouterLinkActive, MessageModule, PageHeader],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, MessageModule, PageHeader, TourButton],
   styles: `
     nav {
       display: flex;
@@ -57,16 +61,19 @@ import { SETTINGS_SECTIONS } from '../../settings-sections';
     }
   `,
   template: `
-    <app-page-header title="Réglages" [subtitle]="subtitle()" />
+    <app-page-header title="Réglages" [subtitle]="subtitle()">
+      <app-tour-button tourId="settings" [steps]="tourSteps" [prepare]="prepareTour" />
+    </app-page-header>
 
     @if (tenant.requiresCompanySelection()) {
       <p-message
+        data-tour="settings-company-warning"
         severity="warn"
         text="Aucune société sélectionnée : vous voyez l'ensemble des sociétés. Sélectionnez-en une dans l'en-tête pour créer ou modifier ses réglages."
       />
     }
 
-    <nav aria-label="Sections des réglages">
+    <nav aria-label="Sections des réglages" data-tour="settings-tabs">
       @for (section of sections(); track section.path) {
         <a
           [routerLink]="section.path"
@@ -84,6 +91,21 @@ import { SETTINGS_SECTIONS } from '../../settings-sections';
 export class SettingsPage {
   protected readonly tenant = inject(TenantFacade);
   private readonly permissions = inject(PermissionService);
+  private readonly router = inject(Router);
+  protected readonly tourSteps = buildSettingsTourSteps;
+
+  /**
+   * Le contenu des onglets est une route enfant chargee a part : la visite
+   * (demarree des l'affichage du cadre) attend que l'onglet Escalade ait fini
+   * de charger regles et couverture, sinon ses etapes seraient ecartees.
+   */
+  protected readonly prepareTour = async (): Promise<void> => {
+    await waitFor(() => {
+      if (!this.router.url.startsWith('/settings/escalation')) return true;
+      const page = document.querySelector('app-escalation-page');
+      return !!page && !page.querySelector('app-loading-state');
+    }, ESCALATION_WAIT_MS);
+  };
 
   /** Signals lus ici pour que les onglets suivent un changement de permissions (`/auth/me`). */
   private readonly allowed = SETTINGS_SECTIONS.map((section) => ({

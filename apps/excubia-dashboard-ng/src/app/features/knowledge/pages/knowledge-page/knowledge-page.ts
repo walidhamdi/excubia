@@ -1,6 +1,7 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
 import { ButtonModule } from 'primeng/button';
 import { PermissionService } from '@core/permissions/permission.service';
+import { TourButton } from '@core/tour/tour-button';
 import { PageHeader } from '@shared/ui/page-header';
 import { ErrorState } from '@shared/ui/state-views';
 import type { KnowledgeDraft } from '@domain/knowledge/knowledge.model';
@@ -8,6 +9,7 @@ import { KnowledgeStore } from '../../knowledge.store';
 import { KnowledgeTable } from '../../components/knowledge-table';
 import { KnowledgeFiltersBar, type KnowledgeFilterChange } from '../../components/knowledge-filters-bar';
 import { KnowledgeEditorDialog } from '../../components/knowledge-editor-dialog';
+import { buildKnowledgeTourSteps } from '../../knowledge-tour.steps';
 
 /**
  * Base de connaissances — conteneur. Une base par societe : la page suit le
@@ -16,12 +18,13 @@ import { KnowledgeEditorDialog } from '../../components/knowledge-editor-dialog'
 @Component({
   selector: 'app-knowledge-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [ButtonModule, PageHeader, ErrorState, KnowledgeTable, KnowledgeFiltersBar, KnowledgeEditorDialog],
+  imports: [ButtonModule, PageHeader, ErrorState, KnowledgeTable, KnowledgeFiltersBar, KnowledgeEditorDialog, TourButton],
   providers: [KnowledgeStore],
   template: `
     <app-page-header title="Base de connaissances" [subtitle]="subtitle()">
+      <app-tour-button tourId="knowledge" [steps]="tourSteps" [ready]="tourReady()" />
       @if (canCreate()) {
-        <p-button label="Nouvelle fiche" icon="pi pi-plus" (onClick)="openEditor()" />
+        <p-button data-tour="kb-create" label="Nouvelle fiche" icon="pi pi-plus" (onClick)="openEditor()" />
       }
     </app-page-header>
 
@@ -37,6 +40,7 @@ import { KnowledgeEditorDialog } from '../../components/knowledge-editor-dialog'
       <app-error-state [message]="failure.message" (retry)="store.reload()" />
     } @else {
       <app-knowledge-table
+        data-tour="kb-table"
         [entries]="store.entities()"
         [loading]="store.loading()"
         [emptyMessage]="store.hasFilters() ? 'Aucune fiche ne correspond à ces filtres.' : 'Aucune fiche dans la base.'"
@@ -57,6 +61,22 @@ export class KnowledgePage {
   protected readonly canCreate = inject(PermissionService).can('knowledge:create');
 
   protected readonly editorOpen = signal(false);
+
+  protected readonly tourSteps = buildKnowledgeTourSteps;
+  /**
+   * Visite prete apres le PREMIER chargement (ou son echec). Le chargement part
+   * d'un effet : `loading` vaut encore `false` au premier rendu, d'ou le
+   * passage par « a ete vu en cours ».
+   */
+  protected readonly tourReady = signal(false);
+
+  constructor() {
+    let loadSeen = false;
+    effect(() => {
+      if (this.store.loading()) loadSeen = true;
+      else if (loadSeen || this.store.listFailure()) this.tourReady.set(true);
+    });
+  }
 
   protected readonly subtitle = computed(() => {
     const count = this.store.entities().length;

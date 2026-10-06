@@ -85,6 +85,12 @@ export const RolesStore = signalStore(
         return ok;
       },
 
+      async reset(id: string): Promise<boolean> {
+        const ok = await mutate(api.reset(id), () => undefined, 'Permissions par défaut rétablies.');
+        if (ok) load(null);
+        return ok;
+      },
+
       async remove(id: string): Promise<boolean> {
         return mutate(api.remove(id), () => patchState(store, removeEntity(id)), 'Rôle supprimé.');
       },

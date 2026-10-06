@@ -1,6 +1,7 @@
 import type {
   CoverageDto,
   EscalationLevelDto,
+  EscalationStatusDto,
   EscalationRuleDto,
   RecipientDto,
   RuleBodyDto,
@@ -9,7 +10,10 @@ import type {
   CoverageReport,
   CreateRuleCommand,
   EscalationLevel,
+  EscalationPhase,
   EscalationRule,
+  EscalationStatus,
+  EscalationStep,
   Recipient,
   SaveRuleCommand,
 } from './escalation.model';
@@ -48,6 +52,8 @@ export const toEscalationRule = (dto: EscalationRuleDto): EscalationRule => {
         name: level.name,
         level: level.level,
         delayMinutes: level.delayMinutes,
+        maxAttempts: Math.max(1, level.maxAttempts ?? 1),
+        remindPrevious: level.remindPrevious ?? true,
         channels: (level.channels ?? []).map((channel) => channel.toLowerCase()),
         userIds: (level.users ?? []).map((user) => user.userId),
         duplicateRank: (rankCounts.get(level.level) ?? 0) > 1,
@@ -89,7 +95,9 @@ export const toRuleBody = (command: SaveRuleCommand | CreateRuleCommand): RuleBo
     zone: trimmed(command.zone),
     brand: trimmed(command.brand),
     machineType: trimmed(command.machineType),
-    ...(command.priority ? { priority: command.priority } : {}),
+    // `null` et non une cle absente : le serveur ne modifie pas un champ omis,
+    // et une priorite effacee dans le formulaire restait donc en place.
+    priority: command.priority || null,
     isDefault: command.isDefault,
     isActive: command.isActive,
     levels: command.levels.map((level, index) => ({
@@ -97,9 +105,61 @@ export const toRuleBody = (command: SaveRuleCommand | CreateRuleCommand): RuleBo
       name: level.name.trim() || `Niveau ${index + 1}`,
       level: index + 1,
       delayMinutes: level.delayMinutes,
+      maxAttempts: level.maxAttempts,
+      remindPrevious: level.remindPrevious,
       channels: [...level.channels],
       userIds: [...level.userIds],
     })),
   };
   return 'companyId' in command && command.companyId ? { ...body, companyId: command.companyId } : body;
 };
+
+const phaseOf = (dto: EscalationStatusDto): EscalationPhase => {
+  if (dto.acceptedAt || !['OPEN', 'REOPENED'].includes(dto.status)) return dto.acceptedAt ? 'accepted' : 'idle';
+  if (dto.acknowledgedAt) return 'acknowledged';
+  if (dto.exhaustedAt) return 'exhausted';
+  if (dto.pausedAt) return 'paused';
+  return dto.currentLevel ? 'running' : 'idle';
+};
+
+/** Etat de l'echelle d'un ordre : les envois et les gestes fondus en une seule liste. */
+export const toEscalationStatus = (dto: EscalationStatusDto): EscalationStatus => ({
+  orderId: dto.repairOrderId,
+  phase: phaseOf(dto),
+  minutesWithoutResponse: dto.minutesWithoutResponse,
+  currentLevel: dto.currentLevel,
+  currentLevelName: dto.currentLevelName,
+  attempt: dto.attempt,
+  maxAttempts: dto.maxAttempts,
+  nextAt: dto.nextAt,
+  acknowledgedBy: dto.acknowledgedBy?.name ?? null,
+  acknowledgedAt: dto.acknowledgedAt,
+  acceptedBy: dto.acceptedBy?.name ?? null,
+  levels: dto.levels.map((level) => ({
+    index: level.index,
+    name: level.name,
+    delayMinutes: level.delayMinutes,
+    maxAttempts: level.maxAttempts,
+    recipients: level.users.map((user) => ({ id: user.id, name: user.name, declined: user.declined })),
+  })),
+  steps: dto.timeline.map(
+    (entry): EscalationStep =>
+      'users' in entry
+        ? {
+            at: entry.at,
+            type: entry.type,
+            level: entry.level,
+            levelName: entry.levelName,
+            attempt: entry.attempt,
+            people: entry.users.map((user) => ({ name: user.name, responded: user.responded })),
+          }
+        : {
+            at: entry.at,
+            type: entry.type,
+            level: entry.level,
+            levelName: null,
+            attempt: null,
+            people: entry.by ? [{ name: entry.by.name, responded: false }] : [],
+          },
+  ),
+});

@@ -8,6 +8,7 @@ import { SelectModule } from 'primeng/select';
 import { PermissionService } from '@core/permissions/permission.service';
 import { PasswordConfirmService } from '@core/auth/password-confirm.service';
 import { NotificationService } from '@core/errors/notification.service';
+import { RepairOrderInbox } from '@core/realtime/repair-order-inbox.service';
 import { StatusTag } from '@shared/ui/status-tag';
 import { StatCard } from '@shared/ui/stat-card';
 import { EmptyState, ErrorState, LoadingState } from '@shared/ui/state-views';
@@ -20,6 +21,7 @@ import { RepairOrderDetailStore } from '../../repair-order-detail.store';
 import { RepairOrdersStore } from '../../repair-orders.store';
 import { availableActions, orderPdfSections, orderSummaryText } from '../../repair-order-view';
 import { OrderTimeline } from '../../components/order-timeline/order-timeline';
+import { EscalationPanel } from '../../components/escalation-panel/escalation-panel';
 import { OrderReport } from '../../components/order-report/order-report';
 import { OrderReferences } from '../../components/order-references/order-references';
 import { SensorSnapshotCharts } from '../../components/sensor-snapshot-charts/sensor-snapshot-charts';
@@ -53,6 +55,7 @@ const RETURN_TARGETS = ['/my-activity'];
     LoadingState,
     DurationPipe,
     OrderTimeline,
+    EscalationPanel,
     OrderReport,
     OrderReferences,
     SensorSnapshotCharts,
@@ -279,6 +282,13 @@ const RETURN_TARGETS = ['/my-activity'];
           </section>
         }
 
+        @if (store.escalation(); as escalation) {
+          <section>
+            <h2>Escalade</h2>
+            <app-escalation-panel [status]="escalation" />
+          </section>
+        }
+
         <section>
           <h2>Chronologie</h2>
           <app-order-timeline [entries]="store.timeline()" />
@@ -309,6 +319,7 @@ export class RepairOrderDetail {
   protected readonly store = inject(RepairOrderDetailStore);
   /** Present quand le detail s'ouvre au-dessus de la liste ; absent sinon. */
   private readonly list = inject(RepairOrdersStore, { optional: true });
+  private readonly inbox = inject(RepairOrderInbox);
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
   private readonly passwordConfirm = inject(PasswordConfirmService);
@@ -396,7 +407,10 @@ export class RepairOrderDetail {
   }
 
   private afterChange(done: boolean): boolean {
-    if (done) this.list?.refreshOne(this.id());
+    if (done) {
+      this.list?.refreshOne(this.id());
+      this.inbox.refresh();
+    }
     return done;
   }
 

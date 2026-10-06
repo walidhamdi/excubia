@@ -1,4 +1,14 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  effect,
+  inject,
+  input,
+  output,
+  signal,
+  untracked,
+} from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import {
   FormBuilder,
@@ -214,6 +224,8 @@ export class StaffEditorDialog {
   readonly member = input<StaffMember | null>(null);
   readonly roleOptions = input.required<readonly RoleOption[]>();
   readonly canAssignRole = input(false);
+  /** Liste des roles non chargee : en edition, le role ne peut pas changer. */
+  readonly rolesUnavailable = input(false);
   /** Faux sans `user:update` : seule l'attribution du role reste ouverte. */
   readonly canEditProfile = input(true);
   readonly zoneOptions = input.required<readonly string[]>();
@@ -264,6 +276,9 @@ export class StaffEditorDialog {
   );
 
   protected readonly roleHint = computed(() => {
+    if (this.member() && this.rolesUnavailable()) {
+      return "Liste des rôles indisponible : le rôle ne peut pas être modifié pour l'instant.";
+    }
     if (this.canAssignRole()) return null;
     return this.member()
       ? "Vous n'avez pas le droit d'attribuer un rôle : il restera inchangé."
@@ -286,23 +301,28 @@ export class StaffEditorDialog {
       const options = this.roleOptions();
       const canAssign = this.canAssignRole();
       const canEditProfile = this.canEditProfile();
-      this.form.enable();
-      this.form.reset({
-        name: member?.name ?? '',
-        email: member?.email ?? '',
-        phone: member?.phone ?? '',
-        roleValue: member ? memberRoleValue(member, options) : defaultRoleValue(options, canAssign),
-        zoneLabels: [...(member?.zoneLabels ?? [])],
-        skills: [...(member?.skills ?? [])],
-        password: '',
-      });
-      // Le role ne se modifie qu'avec `role:assign`, la fiche qu'avec `user:update`.
-      if (member && !canAssign) this.form.controls.roleValue.disable();
-      if (!canEditProfile) {
-        for (const [key, control] of Object.entries(this.form.controls)) {
-          if (key !== 'roleValue') control.disable();
+      const rolesUnavailable = this.rolesUnavailable();
+      // Hors suivi : le `writeValue` des champs PrimeNG lit leurs signaux internes ;
+      // suivi, chaque choix dans la liste relancerait l'effet et reinitialiserait le formulaire.
+      untracked(() => {
+        this.form.enable();
+        this.form.reset({
+          name: member?.name ?? '',
+          email: member?.email ?? '',
+          phone: member?.phone ?? '',
+          roleValue: member ? memberRoleValue(member, options) : defaultRoleValue(options, canAssign),
+          zoneLabels: [...(member?.zoneLabels ?? [])],
+          skills: [...(member?.skills ?? [])],
+          password: '',
+        });
+        // Le role ne se modifie qu'avec `role:assign`, la fiche qu'avec `user:update`.
+        if (member && (!canAssign || rolesUnavailable)) this.form.controls.roleValue.disable();
+        if (!canEditProfile) {
+          for (const [key, control] of Object.entries(this.form.controls)) {
+            if (key !== 'roleValue') control.disable();
+          }
         }
-      }
+      });
     });
   }
 

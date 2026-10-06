@@ -96,6 +96,8 @@ describe('buildTimeline', () => {
           id: 'n1',
           levelNumber: 1,
           levelName: 'Techniciens',
+          kind: 'ALERT',
+          attempt: 1,
           channel: 'push',
           recipientName: 'Ali',
           sentAt: '2026-09-29T10:05:00Z',

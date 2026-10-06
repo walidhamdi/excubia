@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, untracked } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import {
   FormBuilder,
@@ -192,7 +192,7 @@ export class CreateCompanyDialog {
   constructor() {
     // Chaque ouverture repart d'un formulaire vierge.
     effect(() => {
-      if (this.visible()) this.form.reset();
+      if (this.visible()) untracked(() => this.form.reset());
     });
   }
 

@@ -1,5 +1,5 @@
-import type { HeartbeatDto, SystemHealthDto } from './system-health.dto';
-import type { JetsonVitals, Level, SystemHealth } from './system-health.model';
+import type { HeartbeatDto, MlStatusDto, SystemHealthDto } from './system-health.dto';
+import type { AiHealth, JetsonVitals, Level, SystemHealth } from './system-health.model';
 
 const MB = 1024 * 1024;
 const toMb = (bytes: number | undefined): number => Math.round((bytes ?? 0) / MB);
@@ -27,6 +27,38 @@ const toVitals = (hb: HeartbeatDto): JetsonVitals => ({
 });
 
 /**
+ * Le sidecar peut repondre au score de test ET le pipeline avoir echoue juste
+ * avant (disjoncteur encore ouvert, fenetres sans score) : c'est un `warn`,
+ * pas un `ok` — la reprise n'est pas encore visible dans les donnees.
+ */
+export const toAiHealth = (dto: MlStatusDto): AiHealth => {
+  const status = dto.sidecar.status;
+  const troubled = dto.breaker.open || dto.unscoredWindows.count > 0;
+  const level: Level =
+    status === 'not_configured'
+      ? 'unknown'
+      : status !== 'ok'
+        ? 'danger'
+        : troubled
+          ? 'warn'
+          : 'ok';
+  return {
+    status,
+    level,
+    url: dto.sidecar.url,
+    modelVersion: dto.sidecar.modelVersion,
+    probeLatencyMs: dto.sidecar.probeLatencyMs,
+    error: dto.sidecar.error,
+    scoringEnabled: dto.scoringEnabled,
+    mode: dto.mode,
+    breakerOpenUntil: dto.breaker.open ? dto.breaker.openUntil : null,
+    lastScoredWindowAt: dto.lastScoredWindowAt,
+    unscoredCount: dto.unscoredWindows.count,
+    unscoredSinceMinutes: dto.unscoredWindows.sinceMinutes,
+  };
+};
+
+/**
  * Fusionne la sante serveur et les heartbeats.
  *
  * Jointure par l'id de MACHINE (`heartbeat.machine.id`) : le heartbeat
@@ -36,6 +68,7 @@ const toVitals = (hb: HeartbeatDto): JetsonVitals => ({
 export const toSystemHealth = (
   dto: SystemHealthDto,
   heartbeats: readonly HeartbeatDto[],
+  ml: MlStatusDto | null = null,
 ): SystemHealth => {
   const byMachine = new Map<string, HeartbeatDto>();
   for (const hb of heartbeats) {
@@ -86,5 +119,6 @@ export const toSystemHealth = (
     unequipped: (dto.machinesWithoutJetson ?? [])
       .map((m) => ({ id: m.id, name: m.name, zone: m.zone || null }))
       .sort((a, b) => a.name.localeCompare(b.name, 'fr')),
+    ai: ml ? toAiHealth(ml) : null,
   };
 };

@@ -7,6 +7,7 @@ import { TenantFacade } from '@core/state/tenant/tenant.facade';
 import { PermissionService } from '@core/permissions/permission.service';
 import { PasswordConfirmService } from '@core/auth/password-confirm.service';
 import { NotificationService } from '@core/errors/notification.service';
+import { TourButton } from '@core/tour/tour-button';
 import { PageHeader } from '@shared/ui/page-header';
 import { EmptyState, ErrorState, LoadingState } from '@shared/ui/state-views';
 import type { Company, CreateCompanyCommand, UpdateCompanyCommand } from '@domain/companies/company.model';
@@ -14,6 +15,7 @@ import { CompanyList } from '../../components/company-list/company-list';
 import { CreateCompanyDialog } from '../../components/create-company-dialog/create-company-dialog';
 import { EditCompanyDialog } from '../../components/edit-company-dialog/edit-company-dialog';
 import { CompaniesStore } from '../../companies.store';
+import { buildCompaniesTourSteps } from '../../companies-tour.steps';
 
 /**
  * Societes clientes — CONTENEUR, surface plateforme (SUPER_ADMIN).
@@ -36,6 +38,7 @@ import { CompaniesStore } from '../../companies.store';
     CompanyList,
     CreateCompanyDialog,
     EditCompanyDialog,
+    TourButton,
   ],
   providers: [CompaniesStore],
   styles: `
@@ -53,13 +56,14 @@ import { CompaniesStore } from '../../companies.store';
       title="Sociétés clientes"
       [subtitle]="store.entities().length + ' société(s) — création réservée au super-admin'"
     >
+      <app-tour-button tourId="companies" [steps]="tourSteps" [ready]="!store.loading()" />
       @if (canCreate()) {
-        <p-button label="Créer un client" icon="pi pi-plus" (onClick)="openCreate()" />
+        <p-button data-tour="companies-create" label="Créer un client" icon="pi pi-plus" (onClick)="openCreate()" />
       }
     </app-page-header>
 
     <div class="toolbar">
-      <p-iconfield>
+      <p-iconfield data-tour="companies-search">
         <p-inputicon styleClass="pi pi-search" />
         <input
           pInputText
@@ -127,6 +131,7 @@ export class CompaniesPage {
   protected readonly canRotate = this.permissions.can('company:rotate-enrollment-token');
 
   protected readonly createOpen = signal(false);
+  protected readonly tourSteps = buildCompaniesTourSteps;
   protected readonly editOpen = signal(false);
   protected readonly editedCompany = signal<Company | null>(null);
 

@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, untracked } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { DialogModule } from 'primeng/dialog';
 import { ButtonModule } from 'primeng/button';
@@ -130,7 +130,8 @@ export class AdoptJetsonDialog {
   constructor() {
     effect(() => {
       const device = this.device();
-      if (device) this.form.reset({ label: device.label ?? '', companyId: this.defaultCompanyId() });
+      const companyId = this.defaultCompanyId();
+      if (device) untracked(() => this.form.reset({ label: device.label ?? '', companyId }));
     });
   }
 

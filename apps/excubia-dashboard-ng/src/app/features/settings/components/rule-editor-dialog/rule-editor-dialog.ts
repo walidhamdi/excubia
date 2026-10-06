@@ -9,7 +9,12 @@ import { CheckboxModule } from 'primeng/checkbox';
 import { MessageModule } from 'primeng/message';
 import { TagModule } from 'primeng/tag';
 import { optionsOf } from '@shared/labels';
-import type { EscalationRule, Recipient, SaveRuleCommand } from '@domain/escalation/escalation.model';
+import {
+  describeLadder,
+  type EscalationRule,
+  type Recipient,
+  type SaveRuleCommand,
+} from '@domain/escalation/escalation.model';
 import { eligibleRecipients } from '../../escalation-view';
 import { LevelFields } from '../level-fields/level-fields';
 import { MAX_LEVELS, createLevelForm, levelDraftOf, type LevelForm } from '../level-fields/level-form';
@@ -81,6 +86,11 @@ export interface MachineOption {
     .hint {
       font-size: 0.75rem;
       color: var(--p-text-muted-color);
+    }
+    .ladder {
+      font-size: 0.8125rem;
+      font-weight: 600;
+      margin-top: 0.375rem;
     }
     .error {
       font-size: 0.75rem;
@@ -160,7 +170,7 @@ export interface MachineOption {
             [fluid]="true"
           />
           @if (targetsMachine()) {
-            <span class="hint">Les critères ci-dessous sont ignorés tant qu'une machine est désignée.</span>
+            <span class="hint">Les critères ci-dessous sont vidés et ignorés tant qu'une machine est désignée.</span>
           }
         </div>
 
@@ -227,8 +237,13 @@ export interface MachineOption {
           />
         </div>
         <div class="hint">
-          Chaque niveau prévient ses destinataires, puis attend son délai avant de passer au suivant.
+          Le niveau 1 est alerté dès l'ouverture de l'ordre. Sans prise en charge, chaque niveau est réalerté
+          après son attente autant de fois que prévu, puis l'escalade passe au niveau suivant. Une prise en
+          charge par un technicien, ou « Je m'en occupe » d'un responsable, arrête l'escalade.
         </div>
+        @if (ladderSummary(); as summary) {
+          <div class="ladder" aria-live="polite">{{ summary }}</div>
+        }
 
         @if (!levelCount()) {
           <div class="warn" role="status">Aucun niveau — cette règle ne notifiera personne.</div>
@@ -313,6 +328,16 @@ export class RuleEditorDialog {
   private readonly zone = signal<string | null>(null);
   protected readonly targetsMachine = signal(false);
   protected readonly eligible = computed(() => eligibleRecipients(this.recipients(), this.zone()));
+  private readonly levelValues = signal<readonly { name?: string; delayMinutes?: number; maxAttempts?: number }[]>([]);
+  protected readonly ladderSummary = computed(() =>
+    describeLadder(
+      this.levelValues().map((level) => ({
+        name: level.name ?? '',
+        delayMinutes: Number(level.delayMinutes ?? 0),
+        maxAttempts: Number(level.maxAttempts ?? 1),
+      })),
+    ),
+  );
 
   constructor() {
     // Reinitialise a chaque OUVERTURE, depuis la regle editee (ou a vide).
@@ -322,14 +347,22 @@ export class RuleEditorDialog {
       untracked(() => this.reset(rule));
     });
     this.form.controls.zone.valueChanges.pipe(takeUntilDestroyed()).subscribe((zone) => this.zone.set(zone));
-    this.form.controls.machineId.valueChanges
+    this.form.controls.machineId.valueChanges.pipe(takeUntilDestroyed()).subscribe((machineId) => {
+      this.targetsMachine.set(!!machineId);
+      // Une regle machine ne s'apparie pas par criteres : les garder les
+      // enregistrerait quand meme, et la regle paraitrait viser une zone.
+      if (machineId) {
+        this.form.patchValue({ zone: null, brand: '', machineType: '', priority: null });
+      }
+    });
+    this.levels.valueChanges
       .pipe(takeUntilDestroyed())
-      .subscribe((machineId) => this.targetsMachine.set(!!machineId));
+      .subscribe(() => this.levelValues.set(this.levels.getRawValue()));
   }
 
   protected addLevel(): void {
     const rank = this.levels.length + 1;
-    this.levels.push(createLevelForm({ name: `Niveau ${rank}`, level: rank, delayMinutes: 10 * rank }));
+    this.levels.push(createLevelForm({ name: `Niveau ${rank}`, level: rank, delayMinutes: 10 }));
     this.levelForms.set([...this.levels.controls]);
   }
 
@@ -382,6 +415,7 @@ export class RuleEditorDialog {
       this.levels.push(createLevelForm({ name: 'Niveau 1', level: 1, delayMinutes: 10 }));
     }
     this.levelForms.set([...this.levels.controls]);
+    this.levelValues.set(this.levels.getRawValue());
     this.zone.set(rule?.zone ?? null);
     this.targetsMachine.set(!!rule?.machineId);
   }

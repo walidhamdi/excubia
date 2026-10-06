@@ -51,6 +51,9 @@ services:
     volumes:
       - ./:/app                                   # source hote vivante (rechargement a chaud)
       - frontend_ng_node_modules:/app/node_modules
+      # Cache Angular/Vite HORS de l'arbre hote : ecrit en root par le
+      # conteneur, il faisait planter le `ng serve` de l'hote (EACCES).
+      - frontend_ng_angular_cache:/app/.angular
 
     ports:
       - "${FRONTEND_NG_DEV_PORT:-4201}:4201"
@@ -70,6 +73,7 @@ volumes:
   # Volume NOMME : les dependances compilees dans le conteneur n'ecrasent pas
   # ./node_modules de l'hote, et survivent aux redemarrages.
   frontend_ng_node_modules:
+  frontend_ng_angular_cache:
 
 networks:
   excubia-network:

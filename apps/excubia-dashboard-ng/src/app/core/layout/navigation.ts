@@ -21,7 +21,16 @@ export interface GuardedNavigationItem extends NavigationItem {
  */
 export const NAVIGATION: readonly GuardedNavigationItem[] = [
   { group: 'Exploitation', label: 'Tableau de bord', icon: 'pi pi-gauge', path: '/dashboard', anyOf: ['machine:read'] },
-  { group: 'Exploitation', label: 'Ordres de réparation', icon: 'pi pi-wrench', path: '/repair-orders', anyOf: ['ticket:read'] },
+  {
+    group: 'Exploitation',
+    label: 'Ordres de réparation',
+    icon: 'pi pi-wrench',
+    path: '/repair-orders',
+    anyOf: ['ticket:read'],
+    badge: 'repairOrders',
+    badgeLabel: 'ordres non pris en charge',
+    pulse: true,
+  },
   {
     group: 'Exploitation',
     label: 'Mon activité',
@@ -29,14 +38,6 @@ export const NAVIGATION: readonly GuardedNavigationItem[] = [
     path: '/my-activity',
     anyOf: ['ticket:read'],
     roles: ['TECHNICIAN'],
-  },
-  {
-    group: 'Exploitation',
-    label: 'Validations',
-    icon: 'pi pi-check-square',
-    path: '/validations',
-    anyOf: ['validation:read', 'validation:read-all'],
-    badge: 'validations',
   },
   { group: 'Exploitation', label: 'Analytique', icon: 'pi pi-chart-bar', path: '/analytics', anyOf: ['analytics:read'] },
   { group: 'Parc', label: 'Machines', icon: 'pi pi-cog', path: '/machines', anyOf: ['machine:read'] },

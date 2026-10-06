@@ -12,6 +12,7 @@ import type { ChartData, ChartOptions } from 'chart.js';
 import { ButtonModule } from 'primeng/button';
 import { MessageModule } from 'primeng/message';
 import { TenantFacade } from '@core/state/tenant/tenant.facade';
+import { TourButton, waitFor } from '@core/tour/tour-button';
 import { NotificationService } from '@core/errors/notification.service';
 import { PERIOD_LABELS } from '@domain/analytics/analytics-period';
 import { sensorLabel } from '@domain/events/event.model';
@@ -30,6 +31,9 @@ import {
 import { MachineKpiTable, TechnicianKpiTable } from '../../components/kpi-tables/kpi-tables';
 import { AnalyticsStore } from '../../analytics.store';
 import { buildCsvSheets, buildPdfSections, type ExportContext } from '../../analytics-export';
+import { buildAnalyticsTourSteps } from '../../analytics-tour.steps';
+
+const TABLES_WAIT_MS = 5_000;
 
 const NO_LEGEND: ChartOptions = { plugins: { legend: { display: false } } };
 const DATE = new Intl.DateTimeFormat('fr-FR', {
@@ -58,6 +62,7 @@ const barData = (labels: string[], data: number[], label: string, color: string)
     DecimalPipe,
     ButtonModule,
     MessageModule,
+    TourButton,
     PageHeader,
     StatCard,
     ChartView,
@@ -108,7 +113,14 @@ const barData = (labels: string[], data: number[], label: string, color: string)
   `,
   template: `
     <app-page-header title="Analytique" [subtitle]="subtitle()">
+      <app-tour-button
+        tourId="analytics"
+        [steps]="tourSteps"
+        [ready]="!!store.kpis() || !!store.failure()"
+        [prepare]="prepareTour"
+      />
       <p-button
+        data-tour="export-pdf"
         label="PDF"
         icon="pi pi-file-pdf"
         severity="secondary"
@@ -118,6 +130,7 @@ const barData = (labels: string[], data: number[], label: string, color: string)
         (onClick)="exportToPdf()"
       />
       <p-button
+        data-tour="export-csv"
         label="Excel (CSV)"
         icon="pi pi-file-excel"
         severity="secondary"
@@ -126,6 +139,7 @@ const barData = (labels: string[], data: number[], label: string, color: string)
         (onClick)="exportToCsv()"
       />
       <p-button
+        data-tour="refresh"
         icon="pi pi-refresh"
         severity="secondary"
         [outlined]="true"
@@ -152,29 +166,34 @@ const barData = (labels: string[], data: number[], label: string, color: string)
     @if (store.kpis(); as k) {
       <div class="kpis">
         <app-stat-card
+          data-tour="kpi-downtime"
           label="Temps d'arrêt"
           [value]="k.summary.downtimeMinutes | minutes"
           [tone]="k.summary.downtimeMinutes > 480 ? 'danger' : 'neutral'"
         />
         <app-stat-card
+          data-tour="kpi-mttr"
           label="MTTR moyen"
           [value]="k.summary.mttrMinutes | minutes"
           [tone]="k.summary.mttrMinutes > 30 ? 'warn' : 'neutral'"
         />
         <app-stat-card
+          data-tour="kpi-mtbf"
           label="MTBF moyen"
           [value]="(k.summary.mtbfDays | number: '1.0-1') + ' j'"
           [tone]="k.summary.mtbfDays > 0 && k.summary.mtbfDays < 2 ? 'danger' : 'neutral'"
         />
-        <app-stat-card label="Alertes" [value]="k.summary.totalAlerts" />
-        <app-stat-card label="Ordres créés" [value]="k.summary.totalRepairOrders" />
+        <app-stat-card data-tour="kpi-alerts" label="Alertes" [value]="k.summary.totalAlerts" />
+        <app-stat-card data-tour="kpi-orders" label="Ordres créés" [value]="k.summary.totalRepairOrders" />
         <app-stat-card
+          data-tour="kpi-open"
           label="Ordres ouverts"
           [value]="k.summary.openRepairOrders"
           [tone]="k.summary.openRepairOrders > 0 ? 'warn' : 'success'"
         />
-        <app-stat-card label="Ordres résolus" [value]="k.summary.resolvedRepairOrders" />
+        <app-stat-card data-tour="kpi-resolved" label="Ordres résolus" [value]="k.summary.resolvedRepairOrders" />
         <app-stat-card
+          data-tour="kpi-inconsistencies"
           label="Incohérences"
           [value]="k.summary.inconsistencies"
           [tone]="k.summary.inconsistencies > 0 ? 'danger' : 'success'"
@@ -182,7 +201,7 @@ const barData = (labels: string[], data: number[], label: string, color: string)
       </div>
 
       <div class="charts">
-        <section aria-labelledby="alerts-day-title">
+        <section aria-labelledby="alerts-day-title" data-tour="chart-alerts-day">
           <h2 id="alerts-day-title">Alertes par jour</h2>
           @if (alertsByDay(); as data) {
             <app-chart
@@ -196,7 +215,7 @@ const barData = (labels: string[], data: number[], label: string, color: string)
             <app-empty-state message="Aucune alerte sur la période." />
           }
         </section>
-        <section aria-labelledby="downtime-day-title">
+        <section aria-labelledby="downtime-day-title" data-tour="chart-downtime-day">
           <h2 id="downtime-day-title">Temps d'arrêt par jour (min)</h2>
           @if (downtimeByDay(); as data) {
             <app-chart
@@ -212,7 +231,7 @@ const barData = (labels: string[], data: number[], label: string, color: string)
         </section>
       </div>
 
-      <section class="wide" aria-labelledby="alerts-type-title">
+      <section class="wide" aria-labelledby="alerts-type-title" data-tour="chart-alerts-type">
         <h2 id="alerts-type-title">Alertes par type de capteur</h2>
         @if (alertsByType(); as data) {
           <app-chart
@@ -227,12 +246,13 @@ const barData = (labels: string[], data: number[], label: string, color: string)
         }
       </section>
 
-      @defer (on viewport) {
-        <section class="wide" aria-labelledby="machines-title">
+      <!-- La visite guidee demande les tableaux avant d'arriver jusqu'ici. -->
+      @defer (on viewport; when tablesRequested()) {
+        <section class="wide" aria-labelledby="machines-title" data-tour="machine-table">
           <h2 id="machines-title">Performance par machine</h2>
           <app-machine-kpi-table [machines]="k.machines" />
         </section>
-        <section class="wide" aria-labelledby="techs-title">
+        <section class="wide" aria-labelledby="techs-title" data-tour="tech-table">
           <h2 id="techs-title">Performance par technicien</h2>
           <app-technician-kpi-table [technicians]="k.technicians" />
         </section>
@@ -253,6 +273,16 @@ export class AnalyticsPage {
 
   protected readonly noLegend = NO_LEGEND;
   protected readonly exporting = signal(false);
+  protected readonly tourSteps = buildAnalyticsTourSteps;
+  /** Force le bloc differe des tableaux (sinon charge a l'arrivee dans la vue). */
+  protected readonly tablesRequested = signal(false);
+
+  /** Les tableaux sont differes : la visite les fait charger avant de demarrer. */
+  protected readonly prepareTour = async (): Promise<void> => {
+    if (!this.store.kpis()) return;
+    this.tablesRequested.set(true);
+    await waitFor(() => !!document.querySelector('[data-tour="tech-table"]'), TABLES_WAIT_MS);
+  };
 
   private readonly alertsChart = viewChild('alertsChart', { read: ElementRef });
   private readonly downtimeChart = viewChild('downtimeChart', { read: ElementRef });

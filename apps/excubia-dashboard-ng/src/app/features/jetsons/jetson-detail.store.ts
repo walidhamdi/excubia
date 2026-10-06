@@ -1,16 +1,20 @@
 import { inject } from '@angular/core';
-import { patchState, signalStore, withMethods, withState } from '@ngrx/signals';
+import { patchState, signalStore, withHooks, withMethods, withState } from '@ngrx/signals';
 import { rxMethod } from '@ngrx/signals/rxjs-interop';
 import { tapResponse } from '@ngrx/operators';
-import { type Observable, filter, pipe, switchMap, tap } from 'rxjs';
+import { type Observable, filter, map, pipe, switchMap, tap } from 'rxjs';
 import { JetsonsApi } from '@domain/jetsons/jetsons.api';
 import type {
   Jetson,
   JetsonAssignment,
   JetsonCommand,
   JetsonCommandResult,
+  JetsonPresence,
   JetsonSensorReport,
 } from '@domain/jetsons/jetsons.model';
+import type { JetsonPresenceDto } from '@domain/jetsons/jetsons.dto';
+import { toJetsonPresence } from '@domain/jetsons/jetsons.mapper';
+import { RealtimeService } from '@core/realtime/realtime.service';
 import type { ApiFailure } from '@core/models/api-failure.model';
 import { initialMutationState, mutationRunner } from '@shared/store/mutation';
 import { toApiFailure } from '@core/errors/http-failure.mapper';
@@ -168,7 +172,20 @@ export const JetsonDetailStore = signalStore(
           patchState(store, { commandResult: null });
           return mutate(api.command(jetson.id, command), (commandResult) => patchState(store, { commandResult }));
         },
+
+        /** Presence poussee en temps reel, appliquee au boitier affiche. */
+        applyPresence: rxMethod<JetsonPresence>(
+          tap(({ id, online, lastSignalAt }) => {
+            const jetson = store.jetson();
+            if (jetson?.id === id) patchState(store, { jetson: { ...jetson, online, lastSignalAt } });
+          }),
+        ),
       };
     },
   ),
+  withHooks({
+    onInit(store) {
+      store.applyPresence(inject(RealtimeService).on<JetsonPresenceDto>('jetson:presence').pipe(map(toJetsonPresence)));
+    },
+  }),
 );

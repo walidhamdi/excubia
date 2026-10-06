@@ -62,6 +62,8 @@ export const StaffStore = signalStore(
     search: '',
     zoneNames: [] as readonly string[],
     roles: [] as readonly AssignableRole[],
+    /** `GET /roles` a echoue : sans id de role, aucune attribution n'est possible. */
+    rolesUnavailable: false,
     skillCatalog: [] as readonly string[],
   }),
   withComputed(({ entities, search, zoneNames, roles }, auth = inject(AuthFacade)) => ({
@@ -106,11 +108,16 @@ export const StaffStore = signalStore(
                   map((list) => list.map((zone) => zone.name)),
                   catchError(() => of([] as string[])),
                 ),
-                roles: api.listRoles().pipe(catchError(() => of([] as AssignableRole[]))),
+                roles: api.listRoles().pipe(catchError(() => of(null))),
               }).pipe(
                 tapResponse({
                   next: ({ members, zoneNames, roles }) =>
-                    patchState(store, setAllEntities([...members]), { loading: false, zoneNames, roles }),
+                    patchState(store, setAllEntities([...members]), {
+                      loading: false,
+                      zoneNames,
+                      roles: roles ?? [],
+                      rolesUnavailable: roles === null,
+                    }),
                   error: (error: unknown) => patchState(store, { loading: false, failure: toApiFailure(error) }),
                 }),
               ),

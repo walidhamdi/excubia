@@ -77,22 +77,22 @@ import { ValidationAnswerForm } from '../validation-answer-form/validation-answe
   },
   template: `
     <div class="head">
-      <div class="title">
+      <div class="title" data-tour="va-card-title">
         <h2>{{ request().machineName }}</h2>
         <span class="muted">{{ kindLabel() }}</span>
         <span class="muted">· {{ request().metric }}</span>
       </div>
-      <app-status-tag kind="validation" [value]="request().status" />
+      <app-status-tag data-tour="va-card-status" kind="validation" [value]="request().status" />
     </div>
 
-    <div class="meta">
+    <div class="meta" data-tour="va-card-window">
       Fenêtre {{ request().windowStart | date: 'short' }} →
       {{ request().windowEnd ? (request().windowEnd | date: 'short') : 'en cours' }}
       · posée {{ request().createdAt | relativeTime }}
     </div>
 
     @if (request().answerText; as text) {
-      <div class="answer">
+      <div class="answer" data-tour="va-card-answer">
         <strong>{{ text }}</strong>
         @if (request().answeredByName) {
           <span class="muted">
@@ -107,6 +107,7 @@ import { ValidationAnswerForm } from '../validation-answer-form/validation-answe
 
     @if (answerable()) {
       <app-validation-answer-form
+        data-tour="va-form"
         [requestId]="request().id"
         [kind]="request().kind"
         [sending]="sending()"

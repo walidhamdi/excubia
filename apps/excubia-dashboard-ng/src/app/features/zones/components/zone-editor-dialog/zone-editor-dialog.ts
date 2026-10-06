@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, effect, inject, input, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, effect, inject, input, output, untracked } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { DialogModule } from 'primeng/dialog';
 import { ButtonModule } from 'primeng/button';
@@ -98,7 +98,7 @@ export class ZoneEditorDialog {
     // zone ne doit pas conserver la valeur precedente.
     effect(() => {
       const zone = this.zone();
-      this.form.reset({ name: zone?.name ?? '' });
+      untracked(() => this.form.reset({ name: zone?.name ?? '' }));
     });
   }
 

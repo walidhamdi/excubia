@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, effect, inject, input, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, effect, inject, input, output, untracked } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { DialogModule } from 'primeng/dialog';
 import { ButtonModule } from 'primeng/button';
@@ -140,17 +140,19 @@ export class KnowledgeEditorDialog {
     effect(() => {
       if (!this.visible()) return;
       const entry = this.entry();
-      this.form.reset({
-        errorCode: entry?.errorCode ?? '',
-        title: entry?.title ?? '',
-        brand: entry?.brand ?? '',
-        machineType: entry?.machineType ?? '',
-        symptoms: entry?.symptoms ?? [],
-        causes: entry?.causes ?? [],
-        solutions: entry?.solutions ?? [],
-        partsNeeded: entry?.partsNeeded ?? [],
-        avgRepairTime: entry?.avgRepairTime ?? null,
-      });
+      untracked(() =>
+        this.form.reset({
+          errorCode: entry?.errorCode ?? '',
+          title: entry?.title ?? '',
+          brand: entry?.brand ?? '',
+          machineType: entry?.machineType ?? '',
+          symptoms: entry?.symptoms ?? [],
+          causes: entry?.causes ?? [],
+          solutions: entry?.solutions ?? [],
+          partsNeeded: entry?.partsNeeded ?? [],
+          avgRepairTime: entry?.avgRepairTime ?? null,
+        }),
+      );
     });
   }
 

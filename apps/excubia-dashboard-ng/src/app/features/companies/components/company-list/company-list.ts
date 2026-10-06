@@ -80,28 +80,29 @@ import type { Company } from '@domain/companies/company.model';
   `,
   template: `
     @for (company of companies(); track company.id) {
-      <article class="card" [class.card--active]="company.id === activeCompanyId()">
+      <article class="card" data-tour="company-card" [class.card--active]="company.id === activeCompanyId()">
         <div class="main">
-          <div class="title">
+          <div class="title" data-tour="company-name">
             <h2>{{ company.name }}</h2>
             <p-tag [value]="company.slug" severity="secondary" />
             @if (!company.isActive) {
-              <p-tag value="Inactive" severity="danger" />
+              <p-tag data-tour="company-inactive" value="Inactive" severity="danger" />
             }
             @if (company.id === activeCompanyId()) {
-              <p-tag value="Pilotée" severity="success" />
+              <p-tag data-tour="company-piloted" value="Pilotée" severity="success" />
             }
           </div>
-          <div class="counts">
+          <div class="counts" data-tour="company-counts">
             {{ company.counts.machines }} machine(s) · {{ company.counts.zones }} zone(s) ·
             {{ company.counts.users }} utilisateur(s)
           </div>
-          <div class="token">
+          <div class="token" data-tour="company-token">
             <span [id]="'token-label-' + company.id">Jeton d'enrôlement Jetson :</span>
             <code [attr.aria-labelledby]="'token-label-' + company.id">{{
               revealed().has(company.id) ? company.enrollmentToken : MASK
             }}</code>
             <p-button
+              data-tour="company-token-reveal"
               [icon]="revealed().has(company.id) ? 'pi pi-eye-slash' : 'pi pi-eye'"
               severity="secondary"
               [text]="true"
@@ -110,6 +111,7 @@ import type { Company } from '@domain/companies/company.model';
               (onClick)="toggleReveal(company.id)"
             />
             <p-button
+              data-tour="company-token-copy"
               icon="pi pi-copy"
               severity="secondary"
               [text]="true"
@@ -119,6 +121,7 @@ import type { Company } from '@domain/companies/company.model';
             />
             @if (canRotate()) {
               <p-button
+                data-tour="company-token-rotate"
                 icon="pi pi-refresh"
                 severity="warn"
                 [text]="true"
@@ -133,6 +136,7 @@ import type { Company } from '@domain/companies/company.model';
         <div class="actions">
           @if (canUpdate()) {
             <p-button
+              data-tour="company-edit"
               label="Modifier"
               icon="pi pi-pencil"
               severity="secondary"
@@ -142,6 +146,7 @@ import type { Company } from '@domain/companies/company.model';
             />
           }
           <p-button
+            data-tour="company-pilot"
             [label]="company.id === activeCompanyId() ? 'Quitter cette société' : 'Piloter cette société'"
             [severity]="company.id === activeCompanyId() ? 'warn' : 'primary'"
             [outlined]="true"

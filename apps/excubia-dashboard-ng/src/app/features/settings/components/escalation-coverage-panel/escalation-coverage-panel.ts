@@ -107,12 +107,12 @@ import { ErrorState, LoadingState } from '@shared/ui/state-views';
     } @else if (!coverage()) {
       <app-loading-state [rows]="2" />
     } @else if (allCovered()) {
-      <div class="ok" role="status">
+      <div class="ok" role="status" data-tour="coverage-ok">
         <i class="pi pi-check-circle" aria-hidden="true"></i>
         Les {{ coverage()!.total }} machines ont leur politique d'escalade.
       </div>
     } @else {
-      <div class="badges">
+      <div class="badges" data-tour="coverage-badges">
         @if (coverage()!.missingAndActive) {
           <p-tag severity="danger" [value]="coverage()!.missingAndActive + ' active(s) sans politique'" />
         }
@@ -124,6 +124,7 @@ import { ErrorState, LoadingState } from '@shared/ui/state-views';
         }
         <span class="spacer"></span>
         <p-button
+          data-tour="coverage-toggle"
           size="small"
           [text]="true"
           [label]="showAll() ? 'Voir seulement les problèmes' : 'Voir les ' + coverage()!.total + ' machines'"
@@ -132,7 +133,7 @@ import { ErrorState, LoadingState } from '@shared/ui/state-views';
       </div>
 
       @if (coverage()!.missingAndActive) {
-        <p-message severity="error" size="small">
+        <p-message data-tour="coverage-alert" severity="error" size="small">
           Ces machines produisent de la télémétrie mais aucune règle ne leur correspond : en cas de panne,
           personne ne sera prévenu — et aucune étiquette d'apprentissage ne sera produite.
         </p-message>
@@ -141,6 +142,7 @@ import { ErrorState, LoadingState } from '@shared/ui/state-views';
       <ul>
         @for (row of rows(); track row.machineId) {
           <li
+            data-tour="coverage-row"
             [class.ok-row]="row.status === 'ok'"
             [class.fallback]="row.status === 'fallback'"
             [class.missing]="row.status === 'missing'"
