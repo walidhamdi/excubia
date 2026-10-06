@@ -405,7 +405,7 @@ A full audit was conducted on 2026-05-20. Detailed findings, severity, and the r
 
 #### Top high-severity hotspots
 
-- **Validation debt:** ≥ 11 controller endpoints accept `@Body() data: any` (tickets, escalation, machines, knowledge, events, analytics query). Zero `class-validator` decorators in the codebase.
+- **Validation debt — RESOLVED:** every body route goes through `@ValidatedBody(schema)` (Joi, see `securite.md` §5); no nude `@Body()` remains, and `validation-coverage.spec.ts` fails if one comes back. (No `class-validator`: Joi was chosen instead.)
 - **Type-safety debt:** 77+ `any` / `as any` usages on the backend, concentrated in `analytics`, `mqtt-gateway`, `escalation`. Domain types declared inline in both frontends, never imported anywhere else.
 - **Cross-app schema drift:** `Machine`, `Ticket`/`RepairOrder`, `Technician`, `Event` re-declared independently in dashboard, mobile, and Prisma — no shared types package.
 - **MQTT contract drift:** topic strings duplicated between server and edge with no shared constants module.

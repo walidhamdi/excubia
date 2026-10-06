@@ -37,6 +37,10 @@ model VirtualJetson {
   mqttPort         Int    @default(1883)
   apiUrl           String
   enrollmentSecret String
+  /// Jeton d'enrolement d'une societe Excubia. Renseigne : le boitier rejoint
+  /// directement la flotte de cette societe. Vide : il reste « detecte » et
+  /// recoit un code d'appairage a saisir cote Excubia.
+  companyToken     String?
 
   /// 2 s : Excubia tolere ~2,5 intervalles de silence, avec un plancher de
   /// 5 s. A 2 s le seuil vaut donc 5 s et une extinction se voit en 5-7 s.

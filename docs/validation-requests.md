@@ -322,8 +322,12 @@ et une **seconde** demande naîtrait pour le même épisode — gonflant les com
 d'une classe avec des doublons fantômes.
 
 Prisma ne sait pas déclarer d'index **partiel** : il vit dans le SQL de la
-migration seul. **Conséquence à connaître** — chaque `prisma migrate dev`
-proposera un `DROP INDEX` qu'il faut retirer à la main de la migration générée.
+migration seul. Les anciennes versions de Prisma proposaient alors un
+`DROP INDEX` à chaque `prisma migrate dev`, à retirer à la main. Avec Prisma
+6.19.2 ce n'est plus le cas (vérifié le 2026-09-26, EXCUBIA-48), et un
+garde-fou automatique le surveille : `npm run migrate:check` (inclus dans
+`npm test`, donc dans la CI) échoue si une migration supprime cet index ou un
+autre objet de `src/prisma/unmanaged-db-objects.ts`.
 
 **Une étiquette sans fenêtre ne vaut rien** : « c'était une fausse alerte » ne
 dit rien si on ignore de quelles mesures on parle — voir
@@ -379,7 +383,7 @@ réservées à un profil d'encadrement.
 |---|---|
 | Enregistrement des appareils (push token) | **non fait** — `PushService.tokensFor()` renvoie `[]` |
 | `STOP_REASON` | **livré.** Le déclencheur existe depuis le lot « temps d'arrêt » : un cron pose la question sur tout arrêt `IDLE` inexpliqué de plus de 10 min, avec la métrique dédiée `MACHINE_STATE`. Voir [machine-downtime.md](machine-downtime.md) § 4 |
-| Vue dashboard des demandes | l'API existe (`GET /validation-requests` sans `assignedToMe`) ; **aucun écran web** |
+| Vue dashboard des demandes | **livrée** (EXCUBIA-38) : page « Validations » (`/validations`). Vue société avec `validation:read-all` — désormais **exigée** par le serveur (403 sinon ; elle n'exigeait que `validation:read`, que tout rôle possède) —, sinon la file perso. Réponse depuis le web si l'on est destinataire ; mise à jour en direct par `validation:new` / `validation:answered` |
 | Relance d'une demande sans réponse | non implémentée — elle expire silencieusement |
 | Vocabulaires dupliqués serveur ↔ mobile | dette assumée : aucun paquet partagé dans ce dépôt. Le serveur fait foi et **refuse** (400) une valeur hors liste, donc une divergence casse la soumission au lieu de corrompre la colonne. Un `GET /vocabularies` la supprimerait — voie retenue, différée |
 | Résidu historique dans `feedbackSubcategory` | deux lignes portent la valeur française « Applicateur », écrite avant les vocabulaires fermés. **Non réécrites** ; demanderont une correspondance à l'analyse |

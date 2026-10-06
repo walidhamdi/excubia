@@ -53,8 +53,14 @@ export interface VirtualJetson {
   mqttPort: number;
   apiUrl: string;
   enrollmentSecret: string;
+  /** Jeton de société Excubia : enrôlement automatique dans cette société. */
+  companyToken: string | null;
   heartbeatIntervalMs: number;
   status: string;
+  /** Réponse d'Excubia au dernier enrôlement (null si arrêté). */
+  enrollStatus: 'DETECTED' | 'UNALLOCATED' | 'AVAILABLE' | 'BOUND' | null;
+  /** Code à saisir côté Excubia, tant que le boîtier n'était que détecté. */
+  pairingCode: string | null;
   lastError: string | null;
   lastStartedAt: string | null;
   running: boolean;

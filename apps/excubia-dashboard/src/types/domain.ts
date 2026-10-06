@@ -361,3 +361,26 @@ export const displayState = (
   m: { status: string; stateSpans?: MachineStateSpan[] | null },
   live?: MachineStateSpan | null,
 ): string => live?.category ?? m.stateSpans?.[0]?.category ?? m.status
+
+/**
+ * Demande de validation posée à un technicien (`GET /validation-requests`).
+ * `targets` n'est renvoyé que par la vue société ; la file perso n'en a pas
+ * besoin — tout y est adressé à l'appelant.
+ */
+export type ValidationRequest = {
+  id: string
+  kind: 'FAULT_REAL' | 'STOP_REASON'
+  status: 'PENDING' | 'ANSWERED' | 'EXPIRED'
+  metric: string
+  windowStart: string
+  windowEnd: string | null
+  createdAt: string
+  label: 'REAL_FAULT' | 'FALSE_ALARM' | 'PLANNED_MAINTENANCE' | null
+  faultType: 'BearingWear' | 'OverCurrent' | 'SensorFailure' | 'PacketLoss' | null
+  answer: string | null
+  comment: string | null
+  answeredAt: string | null
+  machine?: { id: string; name: string; matricule?: string } | null
+  answeredBy?: { id: string; name: string } | null
+  targets?: { userId: string; reason?: string }[]
+}

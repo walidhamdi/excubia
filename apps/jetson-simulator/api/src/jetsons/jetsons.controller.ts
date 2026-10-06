@@ -12,6 +12,8 @@ interface JetsonInput {
   mqttPort?: number;
   apiUrl?: string;
   enrollmentSecret?: string;
+  /** Jeton de societe Excubia (enrolement automatique). Vide = code d'appairage. */
+  companyToken?: string | null;
   heartbeatIntervalMs?: number;
 }
 
@@ -57,6 +59,7 @@ export class JetsonsController {
     return jetsons.map((j) => ({
       ...j,
       running: this.simulation.isRunning(j.id),
+      ...this.simulation.enrollment(j.id),
       sensors: j.sensors.map(withFaultState),
     }));
   }
@@ -89,6 +92,7 @@ export class JetsonsController {
         mqttPort: data.mqttPort ?? d.mqttPort,
         apiUrl: data.apiUrl ?? d.apiUrl,
         enrollmentSecret: data.enrollmentSecret ?? d.enrollmentSecret,
+        companyToken: data.companyToken?.trim() || null,
         heartbeatIntervalMs: data.heartbeatIntervalMs ?? 2000,
       },
       include: { sensors: true },
@@ -106,6 +110,7 @@ export class JetsonsController {
         ...(data.mqttPort !== undefined ? { mqttPort: data.mqttPort } : {}),
         ...(data.apiUrl !== undefined ? { apiUrl: data.apiUrl } : {}),
         ...(data.enrollmentSecret !== undefined ? { enrollmentSecret: data.enrollmentSecret } : {}),
+        ...(data.companyToken !== undefined ? { companyToken: data.companyToken?.trim() || null } : {}),
         ...(data.heartbeatIntervalMs !== undefined ? { heartbeatIntervalMs: data.heartbeatIntervalMs } : {}),
       },
       include: { sensors: true },

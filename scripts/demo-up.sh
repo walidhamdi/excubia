@@ -6,8 +6,9 @@
 # ressort en ordre de reparation dans le tableau de bord et sur le mobile.
 #
 #   docker    postgres + mosquitto + minio   (apps/excubia-server/docker-compose.yml)
+#   ml        sidecar de scoring    :8001    (apps/excubia-ml/docker-compose.yml)
 #   backend   NestJS dev            :3001    logs $LOG_DIR/excubia-backend.log
-#   dashboard Vite dev              :5173    logs $LOG_DIR/excubia-dashboard.log
+#   dashboard Angular dev           :4201    logs $LOG_DIR/excubia-dashboard.log
 #   sim-api   NestJS + SQLite       :3100    logs $LOG_DIR/excubia-sim-api.log
 #   sim-web   Angular               :4200    logs $LOG_DIR/excubia-sim-web.log
 #
@@ -92,8 +93,8 @@ $DOCKER network create excubia-network >/dev/null 2>&1 \
 
 # Services nommes un par un : `up -d` tout court demarrerait aussi `backend`,
 # qui publie :3001 et entrerait en conflit avec le processus node de l'hote.
-$DOCKER compose up -d postgres mosquitto minio >/dev/null
-c_ok "postgres + mosquitto + minio"
+$DOCKER compose up -d postgres mosquitto minio redis redis-queue >/dev/null
+c_ok "postgres + mosquitto + minio + redis + redis-queue"
 
 for _ in $(seq 1 30); do
   $DOCKER exec excubia-postgres pg_isready -U excubia -d excubia >/dev/null 2>&1 && break
@@ -113,8 +114,38 @@ npx prisma migrate deploy >/dev/null && c_ok "migrations appliquees"
 # non notifie.
 npx prisma db seed 2>&1 | sed 's/^/     /'
 
-# ---- 3. backend ------------------------------------------------------------
-c_head "3/7  Backend NestJS"
+# ---- 3. sidecar ML ---------------------------------------------------------
+#
+# AVANT le backend, et l'ordre est la correction, pas un detail : le backend
+# lit la version du modele UNE fois, au demarrage (`MlScoringService.
+# onModuleInit`). Demarre avant le sidecar, il retenait `unknown`, ne trouvait
+# aucune baseline sous cette version, et MA-SK-02 ecrivait ses fenetres en
+# BOOTSTRAP, sans score — le modele muet sans une ligne d'erreur. Mesure le
+# 2026-09-22, quand cette etape etait la derniere.
+#
+# Limite : un backend DEJA up n'est pas redemarre (idempotence). S'il a ete
+# lance sans sidecar, il reste sans modele jusqu'a son prochain redemarrage.
+c_head "3/7  Sidecar ML"
+$DOCKER compose -f "$ROOT/apps/excubia-ml/docker-compose.yml" up -d >/dev/null 2>&1 \
+  && c_ok "conteneur demarre" || c_skip "conteneur deja la (ou compose indisponible)"
+
+# `GET /health` rend 503 TANT QUE le modele n'est pas charge — c'est ce qui
+# rend l'attente utile : attendre le port dirait seulement que le processus
+# existe, pas qu'il sait scorer.
+for _ in $(seq 1 30); do
+  [ "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8001/health)" = "200" ] && break
+  sleep 1
+done
+if [ "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8001/health)" = "200" ]; then
+  c_ok "modele charge : $(curl -s http://localhost:8001/v1/meta | python3 -c 'import json,sys; m=json.load(sys.stdin); print(m["model_version"], "seuil", m["threshold"])')"
+else
+  # On continue : le backend tolere l'absence du sidecar (echec ferme), la
+  # regle a seuils reste demontrable. Mais le modele, lui, ne parlera pas.
+  c_fail "sidecar ML muet sur :8001 — le backend demarrera SANS modele ; le redemarrer une fois :8001 up"
+fi
+
+# ---- 4. backend ------------------------------------------------------------
+c_head "4/7  Backend NestJS"
 start_bg "backend" 3001 "$ROOT/apps/excubia-server" "$LOG_DIR/excubia-backend.log" npm run start:dev
 
 # On sonde LE BROKER, pas le journal du backend. Quand le backend tournait
@@ -129,18 +160,18 @@ else
   c_fail "broker MQTT injoignable ($MQTT_TARGET) — aucun defaut ne remontera"
 fi
 
-# ---- 4. dashboard ----------------------------------------------------------
-c_head "4/7  Tableau de bord React"
-start_bg "dashboard" 5173 "$ROOT/apps/excubia-dashboard" "$LOG_DIR/excubia-dashboard.log" npm run dev
+# ---- 5. dashboard ----------------------------------------------------------
+c_head "5/7  Tableau de bord Angular"
+start_bg "dashboard" 4201 "$ROOT/apps/excubia-dashboard-ng" "$LOG_DIR/excubia-dashboard.log" npm start
 
-# ---- 5. simulateur ---------------------------------------------------------
-c_head "5/7  Simulateur de boitiers Jetson"
+# ---- 6. simulateur ---------------------------------------------------------
+c_head "6/7  Simulateur de boitiers Jetson"
 cd "$ROOT/apps/jetson-simulator/api"
 npx prisma migrate deploy >/dev/null 2>&1 && c_ok "base du simulateur a jour"
 start_bg "sim-api" 3100 "$ROOT/apps/jetson-simulator/api" "$LOG_DIR/excubia-sim-api.log" npm run start:dev
 start_bg "sim-web" 4200 "$ROOT/apps/jetson-simulator/web" "$LOG_DIR/excubia-sim-web.log" npm start
 
-# ---- 6. cablage simulateur -> machine seedee -------------------------------
+# ---- 7. cablage simulateur -> machine seedee -------------------------------
 #
 # Sans cette etape la demo ne marche pas, et l'echec est silencieux : le
 # simulateur publie, le broker transporte, le backend ignore. Le lien entre
@@ -149,7 +180,7 @@ start_bg "sim-web" 4200 "$ROOT/apps/jetson-simulator/web" "$LOG_DIR/excubia-sim-
 # dont le matricule ne correspond a aucune machine emet dans le vide.
 #
 # Idempotent : on ne cree que si aucun boitier ne porte deja ce matricule.
-c_head "6/7  Cablage du simulateur sur les machines de demo"
+c_head "7/7  Cablage du simulateur sur les machines de demo"
 
 # Le lien entre un boitier simule et une machine Excubia est le MATRICULE :
 # c'est lui qui voyage dans `excubia/machines/{matricule}/current`. Un boitier
@@ -214,7 +245,7 @@ read -r MASK_JETSON MASK_SENSOR <<<"$(wire_machine \
   "fdd47b82-62b9-4c42-8733-a06b10c025a0" "MA-SK-02 (demo ML)" 2.9 3.5)"
 c_ok "MA-SK-02 — telemetrie en cours (seuil 9 A ET modele)"
 
-# ---- 6bis. mobile ----------------------------------------------------------
+# ---- 7bis. mobile ----------------------------------------------------------
 if [ "$WITH_MOBILE" = "1" ]; then
   c_head "Application mobile (Expo web)"
   # `config.ts` retombe sur http://localhost:3001 — juste pour la cible web,
@@ -237,31 +268,28 @@ else
   c_skip "ignoree (--no-mobile)"
 fi
 
-# ---- 7. sidecar ML ---------------------------------------------------------
-c_head "7/7  Sidecar ML"
-$DOCKER compose -f "$ROOT/apps/excubia-ml/docker-compose.yml" up -d >/dev/null 2>&1 \
-  && c_ok "conteneur demarre" || c_skip "conteneur deja la (ou compose indisponible)"
-
-# `GET /health` rend 503 TANT QUE le modele n'est pas charge — c'est ce qui
-# rend l'attente utile : attendre le port dirait seulement que le processus
-# existe, pas qu'il sait scorer.
-for _ in $(seq 1 30); do
-  [ "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8001/health)" = "200" ] && break
-  sleep 1
-done
-if [ "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8001/health)" = "200" ]; then
-  c_ok "modele charge : $(curl -s http://localhost:8001/v1/meta | python3 -c 'import json,sys; m=json.load(sys.stdin); print(m["model_version"], "seuil", m["threshold"])')"
+# ---- resume ----------------------------------------------------------------
+# MA-SK-02 n'est pas creee par le seed et vit dans une AUTRE societe que les
+# comptes de demo : sans le dire ici, l'ordre du modele « n'apparait pas » dans
+# le tableau de bord d'admin@excubia.local. Lu en base, pas ecrit en dur.
+MASK_COMPANY=$($DOCKER exec excubia-postgres psql -U excubia -d excubia -tAc \
+  "SELECT c.name FROM \"Machine\" m JOIN \"Company\" c ON c.id = m.\"companyId\" WHERE m.name = 'MA-SK-02' LIMIT 1" \
+  2>/dev/null || true)
+if [ -z "$MASK_COMPANY" ]; then
+  MASK_NOTE="MA-SK-02 est ABSENTE de cette base (le seed ne la cree pas) :
+  son boitier publie dans le vide, le scenario ML n'est pas jouable."
 else
-  c_fail "sidecar ML muet sur :8001 — le modele ne scorera rien"
+  MASK_NOTE="MA-SK-02 appartient a « $MASK_COMPANY », pas a la societe des comptes
+  de demo : admin@excubia.local ne voit pas ses ordres. Les montrer avec
+  super-admin@excubia.local + selecteur de societe."
 fi
 
-# ---- resume ----------------------------------------------------------------
 cat <<EOF
 
 ────────────────────────────────────────────────────────────────
   PRET
 ────────────────────────────────────────────────────────────────
-  Tableau de bord   http://localhost:5173
+  Tableau de bord   http://localhost:4201
   API backend       http://localhost:3001
   Mobile (web)      http://localhost:8081
   Simulateur (UI)   http://localhost:4200
@@ -297,6 +325,8 @@ cat <<EOF
 
   Puis : l'ordre apparait dans le tableau de bord, et le technicien peut
   l'accepter et le resoudre depuis le mobile.
+
+  $MASK_NOTE
 
   Logs :  tail -f $LOG_DIR/excubia-{backend,dashboard,sim-api,sim-web}.log
   Arret:  ./scripts/dev-down.sh  (puis kill \$(cat $LOG_DIR/excubia-*.log.pid))

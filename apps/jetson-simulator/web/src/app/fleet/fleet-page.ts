@@ -156,6 +156,20 @@ const SENSOR_TYPES = [
                 attribué à l'enrôlement
               </span>
             }
+            @if (j.pairingCode) {
+              <!-- Ce qu'un vrai boîtier afficherait : l'admin de l'usine le
+                   saisit dans l'onglet Boîtier de la machine pour le lier. -->
+              <div style="display:flex;align-items:center;gap:.25rem;margin-top:.25rem">
+                <span style="font-size:.75rem;color:var(--p-text-muted-color)">Code d'appairage</span>
+                <code style="font-weight:700;letter-spacing:.05em">{{ j.pairingCode }}</code>
+                <p-button icon="pi pi-copy" severity="secondary" [text]="true" size="small"
+                          pTooltip="Copier le code d'appairage" (onClick)="copyPairingCode(j)" />
+              </div>
+            } @else if (j.running && j.companyToken) {
+              <div style="font-size:.75rem;color:var(--p-text-muted-color);margin-top:.25rem">
+                enrôlé par jeton société
+              </div>
+            }
           </td>
           <td style="font-size:.75rem">
             {{ j.mqttHost }}:{{ j.mqttPort }}<br />
@@ -256,6 +270,17 @@ const SENSOR_TYPES = [
           <label for="hb">Heartbeat (ms)</label>
           <p-inputNumber inputId="hb" [(ngModel)]="draft().heartbeatIntervalMs" [useGrouping]="false" />
         </div>
+      </div>
+
+      <div class="field">
+        <label for="companyToken">Jeton société (optionnel)</label>
+        <input pInputText id="companyToken" [(ngModel)]="draft().companyToken"
+               placeholder="laisser vide pour obtenir un code d'appairage" />
+        <small style="color:var(--p-text-muted-color);font-size:.75rem">
+          Renseigné (Excubia › Boîtiers › Enrôlement automatique) : le boîtier rejoint
+          directement la société au démarrage. Vide : il affiche un code d'appairage que
+          l'admin saisit dans l'onglet Boîtier d'une machine.
+        </small>
       </div>
 
       @if (draft().id) {
@@ -394,6 +419,14 @@ export class FleetPage implements OnDestroy {
 
   protected readonly editorOpen = signal(false);
   protected readonly draft = signal<Partial<VirtualJetson> & { sensors: VirtualSensor[] }>({ sensors: [] });
+  /**
+   * Matricule tel qu'a l'ouverture de l'editeur. Le brouillon est un instantane :
+   * si le boitier s'enrole pendant que l'editeur est ouvert, Excubia lui
+   * attribue un matricule que le brouillon ignore. Renvoyer ce `null` perime a
+   * l'enregistrement effacait l'identite — au redemarrage suivant le boitier
+   * se presentait comme un appareil neuf, et perdait son appairage.
+   */
+  private openedMatricule: string | null | undefined;
   protected readonly error = signal('');
   protected newSensorType = 'current';
 
@@ -439,7 +472,7 @@ export class FleetPage implements OnDestroy {
     const d = await this.api.defaults();
     this.error.set('');
     this.draft.set({
-      label: 'Jetson virtuel', matricule: null,
+      label: 'Jetson virtuel', matricule: null, companyToken: null,
       mqttHost: d.mqttHost, mqttPort: d.mqttPort, apiUrl: d.apiUrl,
       enrollmentSecret: d.enrollmentSecret, heartbeatIntervalMs: 2000, sensors: [],
     });
@@ -449,6 +482,7 @@ export class FleetPage implements OnDestroy {
   protected openConfig(j: VirtualJetson) {
     this.error.set('');
     this.draft.set({ ...j });
+    this.openedMatricule = j.matricule;
     this.editorOpen.set(true);
   }
 
@@ -478,6 +512,12 @@ export class FleetPage implements OnDestroy {
     });
   }
 
+  protected async copyPairingCode(j: VirtualJetson) {
+    if (!j.pairingCode) return;
+    await navigator.clipboard?.writeText(j.pairingCode);
+    this.messages.add({ severity: 'info', summary: "Code d'appairage copié", detail: j.pairingCode, life: 2500 });
+  }
+
   protected async copyMatricule(j: VirtualJetson) {
     if (!j.matricule) return;
     await navigator.clipboard?.writeText(j.matricule);
@@ -488,10 +528,16 @@ export class FleetPage implements OnDestroy {
     const d = this.draft();
     this.error.set('');
     try {
-      if (d.id) await this.api.update(d.id, d);
+      if (d.id) {
+        // Matricule non modifie dans l'editeur : on ne l'envoie pas (cf. `openedMatricule`).
+        const { matricule, ...rest } = d;
+        await this.api.update(d.id, matricule === this.openedMatricule ? rest : d);
+        this.openedMatricule = matricule;
+      }
       else {
         const created = await this.api.create(d);
         this.draft.set({ ...created });
+        this.openedMatricule = created.matricule;
       }
       await this.refresh();
       this.messages.add({ severity: 'success', summary: 'Enregistré', detail: d.label ?? '' });

@@ -24,11 +24,13 @@ export function TicketDetailModal({ ticket: t, onClose }: { ticket: Ticket; onCl
         const match = data.find((k: any) => k.errorCode === t.errorCode)
         setKnowledge(match)
       }).catch(() => {})
-      api.get('/tickets').then(data => {
+      // Filtré CÔTÉ SERVEUR (machine + code défaut) : ce chargement ramenait
+      // TOUS les tickets de la société à chaque ouverture de fiche, pour n'en
+      // garder qu'une poignée.
+      const machineId = t.machine?.id ?? (t as any).machineId
+      if (machineId) api.get(`/tickets?machineId=${encodeURIComponent(machineId)}&errorCode=${encodeURIComponent(t.errorCode)}`).then(data => {
         const matching = data.filter((tk: any) =>
-          tk.errorCode === t.errorCode &&
           tk.id !== t.id &&
-          tk.machine?.id === t.machine?.id &&
           tk.report
         ).sort((a: any, b: any) => new Date(b.resolvedAt || b.createdAt).getTime() - new Date(a.resolvedAt || a.createdAt).getTime())
         setPrevTickets(matching)

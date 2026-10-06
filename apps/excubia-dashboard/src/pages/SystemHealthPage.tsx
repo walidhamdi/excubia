@@ -5,60 +5,38 @@ import { Btn } from '../components/ui/Btn'
 import { Card } from '../components/ui/Card'
 import { EmptyState } from '../components/ui/EmptyState'
 import { SectionHeader } from '../components/ui/SectionHeader'
-import { Input } from '../components/ui/Input'
-import { api } from '../services/apiClient'
+import { api, apiErrorMessage } from '../services/apiClient'
 
+/**
+ * Santé Système. Le garde est la permission serveur `systemhealth:read`
+ * (route protégée dans App.tsx, endpoint `/analytics/health` protégé côté
+ * serveur) — plus aucun secret dans le bundle (EXCUBIA-36).
+ */
 export function SystemHealthPage() {
-  const [unlocked, setUnlocked] = useState(false)
-  const [healthPass, setHealthPass] = useState('')
   const [healthData, setHealthData] = useState<any>(null)
-  const [passError, setPassError] = useState('')
+  const [loadError, setLoadError] = useState('')
   const [heartbeats, setHeartbeats] = useState<any[]>([])
-
-  const HEALTH_PASSWORD = 'fixtronix2026'
-
-  const unlock = () => {
-    if (healthPass === HEALTH_PASSWORD) {
-      setUnlocked(true)
-      setPassError('')
-      loadHealth()
-    } else {
-      setPassError('Mot de passe incorrect')
-    }
-  }
-
-  const loadHealth = async () => {
-    try {
-      const data = await api.get('/analytics/health')
-      setHealthData(data)
-      const hbs = await api.get('/machines/heartbeats').catch(() => [])
-      setHeartbeats(hbs)
-    } catch (e) { console.error(e) }
-  }
+  // Incrémenté par « Rafraîchir » : relance immédiatement le chargement.
+  const [refreshKey, setRefreshKey] = useState(0)
 
   useEffect(() => {
-    if (unlocked) {
-      loadHealth()
-      const interval = setInterval(loadHealth, 10000)
-      return () => clearInterval(interval)
+    let cancelled = false
+    const loadHealth = async () => {
+      try {
+        const data = await api.get('/analytics/health')
+        const hbs = await api.get('/machines/heartbeats').catch(() => [])
+        if (cancelled) return
+        setHealthData(data)
+        setHeartbeats(hbs)
+        setLoadError('')
+      } catch (e) { if (!cancelled) setLoadError(apiErrorMessage(e)) }
     }
-  }, [unlocked])
+    loadHealth()
+    const interval = setInterval(loadHealth, 10000)
+    return () => { cancelled = true; clearInterval(interval) }
+  }, [refreshKey])
 
-  if (!unlocked) {
-    return (
-      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '60vh' }}>
-        <div style={{ width: 380, background: C.s1, border: `1px solid ${C.b}`, borderRadius: 14, padding: 32, textAlign: 'center' }}>
-          <div style={{ fontSize: 40, marginBottom: 12 }}>🔒</div>
-          <h2 style={{ color: C.wh, fontSize: 18, fontWeight: 700, marginBottom: 4 }}>Accès restreint</h2>
-          <p style={{ color: C.td, fontSize: 13, marginBottom: 20 }}>Cette page est réservée à l'administrateur FIXTRONIX</p>
-          <Input label="Mot de passe" value={healthPass} onChange={setHealthPass} type="password" placeholder="••••••••" required />
-          {passError && <div style={{ color: C.rd, fontSize: 12, marginBottom: 10 }}>{passError}</div>}
-          <button onClick={unlock} style={{ width: '100%', padding: 10, background: C.cy, color: '#000', border: 'none', borderRadius: 8, fontSize: 14, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}>🔓 Accéder</button>
-        </div>
-      </div>
-    )
-  }
-
+  if (!healthData && loadError) return <EmptyState icon="🔒" text={loadError} />
   if (!healthData) return <EmptyState icon="⏳" text="Chargement..." />
 
   const mem = healthData.server?.memoryUsage || {}
@@ -78,7 +56,7 @@ export function SystemHealthPage() {
   return (
     <div>
       <SectionHeader title="🔒 Santé Système" subtitle="Panneau de contrôle FIXTRONIX — Rafraîchissement toutes les 10s"
-        action={<div style={{ marginRight: 50 }}><Btn onClick={loadHealth} color={C.cy} variant="outline" size="sm">🔄 Rafraîchir</Btn></div>} />
+        action={<div style={{ marginRight: 50 }}><Btn onClick={() => setRefreshKey(k => k + 1)} color={C.cy} variant="outline" size="sm">🔄 Rafraîchir</Btn></div>} />
 
       {/* Serveur */}
       <div style={{ display: 'grid', gridTemplateColumns: window.innerWidth < 768 ? '1fr' : '1fr 1fr', gap: 16, marginBottom: 20 }}>

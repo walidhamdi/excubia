@@ -214,17 +214,17 @@ async def register(request: Request):
     try:
         ip = get_local_ip()
         r = BackendClient(data['server']).register_machine({
+            # Absent au premier demarrage : Excubia attribue alors le matricule.
+            **({"matricule": cfg["machine_id"]} if cfg.get("machine_id") else {}),
             "name": data["name"],
-            "type": data["type"],
-            "brand": data["brand"],
-            "zone": data["zone"],
-            "line": data.get("line", ""),
             "jetsonIp": ip,
             "sensors": data["sensors"],
         }, timeout=10)
+        r.raise_for_status()
 
         result = r.json()
-        cfg["machine_id"] = result.get("id", "")
+        # Le matricule est l'identite du boitier (topic heartbeat).
+        cfg["machine_id"] = result.get("matricule", "")
         cfg["registered"] = True
         save_config(cfg)
         return {"ok": True, "machine_id": cfg["machine_id"]}

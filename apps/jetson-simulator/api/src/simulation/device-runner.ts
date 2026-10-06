@@ -3,6 +3,8 @@ import mqtt, { type MqttClient } from 'mqtt';
 import {
   ENROLL_PATH,
   ENROLL_SECRET_HEADER,
+  COMPANY_TOKEN_HEADER,
+  type EnrollResponse,
   buildEnrollRequest,
   buildHeartbeat,
   buildSensorPayload,
@@ -13,6 +15,9 @@ import { generateReading, meanOf, type AnomalyMode } from './reading-generator';
 import { streamFor } from './random';
 import { randomUUID } from 'node:crypto';
 import { faultStateAt, type FaultPhase, type FaultState } from './fault-schedule';
+
+/** Cadence de re-enrolement d'un boitier detecte, en attente de reclamation. */
+const CLAIM_WATCH_MS = 30_000;
 
 export interface RunnerSensor {
   id: string;
@@ -43,6 +48,8 @@ export interface RunnerConfig {
   mqttPort: number;
   apiUrl: string;
   enrollmentSecret: string;
+  /** Jeton de societe Excubia — enrolement automatique. Null = code d'appairage. */
+  companyToken?: string | null;
   heartbeatIntervalMs: number;
   /** Graine de l'alea. Null = non reproductible (comportement d'avant). */
   seed: number | null;
@@ -89,6 +96,7 @@ export class DeviceRunner {
   private readonly logger = new Logger(DeviceRunner.name);
   private client: MqttClient | null = null;
   private heartbeatTimer: NodeJS.Timeout | null = null;
+  private claimTimer: NodeJS.Timeout | null = null;
   private readonly sensorTimers = new Map<string, NodeJS.Timeout>();
   private readonly ticks = new Map<string, number>();
   /** Derniere phase connue par capteur, pour ne journaliser que les bascules. */
@@ -240,6 +248,30 @@ export class DeviceRunner {
     await this.connect();
     this.scheduleHeartbeat();
     this.scheduleSensors();
+    this.scheduleClaimWatch();
+  }
+
+  /**
+   * Tant qu'il n'est que DETECTE, le boitier se represente periodiquement :
+   * c'est ainsi qu'il apprend qu'un admin l'a reclame (son code disparait de
+   * l'ecran) — comme un vrai boitier qui interroge sa plateforme. 30 s reste
+   * loin du plafond d'enrolement (30/min par IP) meme avec une dizaine de
+   * boitiers simules derriere la meme adresse.
+   */
+  private scheduleClaimWatch() {
+    if (this.claimTimer) clearInterval(this.claimTimer);
+    this.claimTimer = null;
+    if (this.enrollStatus !== 'DETECTED') return;
+    this.claimTimer = setInterval(() => {
+      this.enroll()
+        .then(() => {
+          if (this.enrollStatus !== 'DETECTED') {
+            this.log('info', `Reclame dans Excubia — statut ${this.enrollStatus}`);
+            this.scheduleClaimWatch();
+          }
+        })
+        .catch((err) => this.log('warn', (err as Error).message));
+    }, CLAIM_WATCH_MS);
   }
 
   private async enroll(): Promise<string> {
@@ -258,6 +290,7 @@ export class DeviceRunner {
         headers: {
           'Content-Type': 'application/json',
           [ENROLL_SECRET_HEADER]: this.config.enrollmentSecret,
+          ...(this.config.companyToken ? { [COMPANY_TOKEN_HEADER]: this.config.companyToken } : {}),
         },
         body: JSON.stringify(body),
       });
@@ -281,8 +314,18 @@ export class DeviceRunner {
       throw new Error(`Enrolement refuse (HTTP ${res.status}) : ${detail.slice(0, 200)}`);
     }
 
-    const enrolled = (await res.json()) as { matricule: string; status: string };
-    this.log('info', `Enrole — matricule ${enrolled.matricule} (${enrolled.status})`);
+    const enrolled = (await res.json()) as EnrollResponse;
+    // Re-enrolement periodique (cf. `scheduleClaimWatch`) : ne journaliser que
+    // ce qui change, sinon le journal se remplit d'une ligne toutes les 30 s.
+    const changed =
+      enrolled.status !== this.enrollStatus || (enrolled.pairingCode ?? null) !== this.pairingCode;
+    this.enrollStatus = enrolled.status;
+    this.pairingCode = enrolled.pairingCode ?? null;
+    if (changed) this.log('info', `Enrole — matricule ${enrolled.matricule} (${enrolled.status})`);
+    if (changed && this.pairingCode) {
+      // Ce qu'un vrai boitier afficherait sur son ecran ou son etiquette.
+      this.log('info', `Code d'appairage : ${this.pairingCode} — a saisir dans Excubia (onglet Boitier de la machine)`);
+    }
 
     // Premier démarrage : Excubia vient d'attribuer le matricule, on le
     // persiste pour que le prochain démarrage se represente au lieu de créer
@@ -422,6 +465,8 @@ export class DeviceRunner {
     for (const sensorId of [...this.episodeIds.keys()]) await this.closeEpisode(sensorId, now);
 
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
+    if (this.claimTimer) clearInterval(this.claimTimer);
+    this.claimTimer = null;
     for (const timer of this.sensorTimers.values()) clearInterval(timer);
     this.sensorTimers.clear();
     this.heartbeatTimer = null;
@@ -431,6 +476,11 @@ export class DeviceRunner {
     this.client = null;
     this.log('info', 'Arrete');
   }
+
+  /** Statut renvoye par Excubia au dernier enrolement. */
+  enrollStatus: EnrollResponse['status'] | null = null;
+  /** Code d'appairage, tant que le boitier n'etait que detecte a l'enrolement. */
+  pairingCode: string | null = null;
 
   get matricule(): string | null {
     return this.config.matricule;

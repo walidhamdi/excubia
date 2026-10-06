@@ -56,6 +56,13 @@ reference on slope to under 1e-9 relative.
 
 ## Headline results — `v3-current-1m`, threshold p99 = 0.6958
 
+> **Update 2026-10-06 (EXCUBIA-25): the served operating point is now p99.9**
+> (threshold `0.7059966853865126`, recomputed from the same train scores; set in
+> `apps/excubia-ml/models/v3-current-1m/manifest.json`). Same artifact, no
+> retrain: 7.6 false alarms/machine/day instead of 44.4, BearingWear 98% → 96%.
+> The headline figures below are the p99 measurements as delivered. The stuck-
+> sensor rule is now live server-side — see the SensorFailure section.
+
 50 injected episodes per fault type on held-out `MA-SK-02`, seeded anchors, each
 starting while the machine is running. An episode counts as detected if **any**
 window overlapping it alerts.
@@ -109,9 +116,9 @@ in every row.
 
 | Quantile | Threshold | Window FPR | **False alarms/day** | OverCurrent | BearingWear | BW latency |
 |---|---|---|---|---|---|---|
-| p99 *(shipped)* | 0.6958 | 1.01% | **44.4** | 100% | 98% | 17 min |
+| p99 *(shipped 2026-09-20)* | 0.6958 | 1.01% | **44.4** | 100% | 98% | 17 min |
 | p99.5 | 0.6998 | 0.46% | **28.5** | 100% | 98% | 18 min |
-| **p99.9** | **0.7060** | **0.10%** | **7.6** | **100%** | **96%** | 18 min |
+| **p99.9** *(served since EXCUBIA-25)* | **0.7060** | **0.10%** | **7.6** | **100%** | **96%** | 18 min |
 | p99.95 | 0.7080 | 0.04% | **3.6** | 100% | 90% | 23 min |
 | p99.99 | 0.7122 | 0.01% | **1.2** | 100% | 86% | 39 min |
 
@@ -199,8 +206,12 @@ stuck  =  (mean > 1.0) AND (std < 0.10)
 
 **Zero false positives on 1,050,146 healthy windows; every stuck episode caught.**
 The mature architecture is a hybrid — the forest for unknown-unknowns, explicit
-physics rules for known failure modes. Implementing this rule is a separate piece
-of work and is not included in this delivery.
+physics rules for known failure modes. ~~Implementing this rule is a separate piece
+of work and is not included in this delivery.~~ **Implemented (EXCUBIA-25):**
+`isStuckCurrent` in `sensor-thresholds.ts`, evaluated by the MQTT gateway on the
+same 60 s / 10 s windows (independent of `ML_SCORING_ENABLED`); a stuck window
+opens a `CURRENT_STUCK` episode → validation request + HIGH repair order
+(`SENSOR_STUCK_CURRENT`).
 
 Note that the existing `LivenessRegistry` does **not** cover this: it detects a
 device going *silent*. A sensor stuck at a plausible 3.5 A keeps publishing every

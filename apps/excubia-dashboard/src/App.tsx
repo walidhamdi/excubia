@@ -13,6 +13,7 @@ import { SleepBanner } from './components/SleepBanner'
 import { DetectedDevicesBanner, normalizeDetected, type DetectedDevice } from './components/DetectedDevicesBanner'
 import { DashboardPage } from './pages/DashboardPage'
 import { MyActivityPage } from './pages/MyActivityPage'
+import { ValidationRequestsPage } from './pages/ValidationRequestsPage'
 import { AdminEscalationPage } from './pages/AdminEscalationPage'
 import { AnalyticsPage } from './pages/AnalyticsPage'
 import { AdminKnowledgePage } from './pages/AdminKnowledgePage'
@@ -493,6 +494,8 @@ export default function App() {
     { id: 'admin-users',      icon: '👥', label: 'Personnel',           show: can(currentUser, 'user:read'), path: '/admin/users' },
     { id: 'tickets-view',     icon: '🎫', label: 'Tickets',             show: can(currentUser, 'ticket:read'), path: '/tickets', badge: openTickets.length },
     { id: 'my-activity',      icon: '👤', label: 'Mon activité',        show: currentUser?.role === 'TECHNICIAN', path: '/my-activity' },
+    // Vue société avec `validation:read-all`, sinon la file perso (EXCUBIA-38).
+    { id: 'validations',      icon: '✅', label: 'Validations',         show: canAny(currentUser, 'validation:read-all', 'validation:read'), path: '/validations' },
     { id: 'admin-knowledge',  icon: '📚', label: 'Base Connaissances',  show: can(currentUser, 'knowledge:read'), path: '/admin/knowledge' },
     // Réglages regroupe escalade, arrêts, apprentissage ET rôles : on l'ouvre
     // dès qu'une de ces sections est accessible, plutôt que sur un droit unique
@@ -711,6 +714,11 @@ export default function App() {
            />
          } />
          <Route path="/my-activity" element={<MyActivityPage tickets={tickets} user={currentUser} />} />
+         <Route path="/validations" element={
+           <RequireRole allowed={canAny(currentUser, 'validation:read-all', 'validation:read')}>
+             <ValidationRequestsPage currentUser={currentUser} selectedCompanyId={selectedCompanyId} />
+           </RequireRole>
+         } />
          {/* Route-guards front : défense en profondeur, purement UX. Le
              serveur refuse déjà ces routes (403) ; on évite simplement
              d'afficher une page incapable de charger quoi que ce soit. */}
@@ -771,7 +779,11 @@ export default function App() {
            />
          } />
          <Route path="/admin/knowledge" element={<AdminKnowledgePage selectedCompanyId={selectedCompanyId} />} />
-         <Route path="/system-health" element={<SystemHealthPage />} />
+         <Route path="/system-health" element={
+           <RequireRole allowed={can(currentUser, 'systemhealth:read')}>
+             <SystemHealthPage />
+           </RequireRole>
+         } />
          {/* catch-all: unknown URL → dashboard (equivalent of a soft 404). */}
          <Route path="*" element={<Navigate to="/dashboard" replace />} />
        </Routes>

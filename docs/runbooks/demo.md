@@ -45,6 +45,13 @@ l'ancien README n'a jamais existé en base.
 Surchargeables : `CLIENT_ADMIN_EMAIL`, `CLIENT_ADMIN_PASSWORD`,
 `SEED_TECHNICIAN_EMAIL`, `SEED_TECHNICIAN_PASSWORD`, `SUPER_ADMIN_PASSWORD`.
 
+Chaque compte seedé est rattaché à son **rôle système** (`roleId`) — c'est lui,
+pas l'enum `role`, qui porte les permissions. Jusqu'au 2026-09-22 le seed ne le
+posait pas : sur une base neuve les trois comptes se connectaient **sans aucune
+permission**, et `tech@excubia.local` recevait l'escalade puis prenait un
+`403 ticket:update` sur « accepter ». Relancer le seed répare une base
+existante ; un rôle changé par un opérateur est conservé.
+
 ## Déclencher un défaut
 
 `demo-up.sh` imprime la commande exacte, avec les identifiants réels :
@@ -74,10 +81,40 @@ trou avoué plutôt qu'un score inventé.
 `MA-SK-02` en a une, gelée : `mean 3,2125 · std 1,4125 · 12 954 fenêtres`.
 C'est donc elle qui porte la démonstration ML. `demo-up.sh` câble les deux.
 
-> ⚠️ **`MlBaselineService.freeze()` n'a aucun appelant** dans tout le serveur —
-> ni endpoint, ni cron, ni script. Une machine ne peut donc pas sortir de
-> `BOOTSTRAP` sans une écriture manuelle en base. Les baselines de MA-SK-02 ont
-> été posées à la main. **C'est un manque réel, pas un réglage.**
+> **Geler une baseline (EXCUBIA-21).** Les baselines de MA-SK-02 ont été posées
+> à la main, avant qu'un appelant de `MlBaselineService.freeze()` existe. Deux
+> chemins désormais, mêmes critères (5 000 fenêtres, 7 jours, deux paliers de
+> charge — surchargeables) :
+>
+> - `POST /ml/baselines/:machineId/freeze` — permission plateforme
+>   `ml:baseline-freeze` (SUPER_ADMIN). Corps optionnel
+>   `{ modelVersion, minWindows, minDays }` ; version par défaut = celle du
+>   sidecar. `201` gelée · `409` déjà gelée · `422` + raison si l'historique ne
+>   suffit pas · `503` sidecar injoignable sans version. État :
+>   `GET /ml/baselines/:machineId`.
+> - `npx ts-node prisma/freeze-ml-baseline.ts --machine <id|matricule>
+>   --model-version <v> [--min-windows N] [--min-days N]` — le serveur en marche
+>   la voit sous 5 minutes, sans redémarrage.
+>
+> Une baseline gelée **ne se remplace pas**.
+
+### Qui voit l'ordre — MA-SK-02 est dans une autre société
+
+**MA-SK-02 n'appartient pas à « Excubia Demo »**, la société des comptes du
+seed : elle est dans **« SKANDER COMPANY »** (`skander-company`). Le seed ne la
+crée pas — il ne crée que `walid-01`. Conséquences, constatées le 2026-09-22 :
+
+- `admin@excubia.local` ne voit **ni la machine ni ses ordres**. L'isolation
+  par société fait son travail : la liste est vide, et
+  `GET /repair-orders/:id` rend un `200` sans corps.
+- L'escalade part vers les techniciens de **cette** société (mesuré :
+  `tech.karim@excubia.dev`), pas vers `tech@excubia.local`.
+- **Pour montrer l'ordre du modèle** : se connecter en
+  `super-admin@excubia.local`, puis choisir « SKANDER COMPANY » dans le
+  sélecteur de société du tableau de bord.
+- **Sur une base neuve, MA-SK-02 n'existe pas** : `demo-up.sh` crée bien son
+  boîtier simulé, mais ce boîtier publie pour une machine absente. Le
+  scénario 2 n'est reproductible que sur la base de développement.
 
 ### 2a — défaut AU-DESSUS du seuil : le modèle confirme, il n'ouvre rien
 
@@ -231,6 +268,30 @@ l'ajout ultérieur d'une règle par zone ou par marque.
 ```bash
 docker exec excubia-mosquitto mosquitto_sub -h localhost -t 'excubia/#' -v
 ```
+
+### 6. Le modèle ne score rien (scénario 2)
+
+Aucune erreur nulle part : les fenêtres de MA-SK-02 s'écrivent en `BOOTSTRAP`,
+score nul, et le modèle n'ouvre jamais d'ordre.
+
+```sql
+SELECT mode, "modelVersion", count(*) FROM "MlWindowScore"
+WHERE "createdAt" > now() - interval '5 minutes' GROUP BY 1, 2;
+```
+
+MA-SK-02 doit être en `ACTIVE` avec `v3-current-1m`. Au démarrage, le journal
+du backend doit dire `scoring ML actif, modele v3-current-1m`. Deux causes
+constatées :
+
+- **Le backend a démarré avant le sidecar.** Il lit la version du modèle une
+  seule fois, au démarrage : sans réponse, il retient `unknown`, ne trouve
+  aucune baseline sous ce nom, et tout part en `BOOTSTRAP`. `demo-up.sh` démarre
+  désormais le sidecar d'abord, mais **un backend déjà up n'est pas
+  redémarré** : le relancer une fois `:8001/health` à `200`.
+- **Le sidecar est sain mais injoignable.** Après un redémarrage de Docker,
+  `excubia-ml` était `healthy` sans port publié (`docker ps` n'affiche rien
+  dans la colonne des ports). Le recréer :
+  `docker compose -f apps/excubia-ml/docker-compose.yml up -d --force-recreate`.
 
 ---
 

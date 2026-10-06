@@ -90,6 +90,7 @@ l'isolation et les droits de toute la plateforme.
   - Consumed by: every other domain (every authenticated endpoint).
 - **Coupling level:** **Low** (only depends on D2 Users).
 - **Complexity level:** **Medium** — 1 contrôleur, **7 endpoints** : `login`, `refresh`, `logout`, `logout-all`, `change-password`, `me`, `verify-password`.
+- **Cache (2026-09-30) :** le principal (compte + rôle) est mis en cache par `src/auth/principal.service.ts` et **invalidé à chaque écriture via l'API** — toute nouvelle écriture sur `User` ou `AccessRole` doit appeler `invalidateUser` / `invalidateRole`. Plafonds de débit et verrouillage partagés via Redis quand `REDIS_URL` est posé. Voir [performance-and-scaling.md](./performance-and-scaling.md).
 - **Known issues (audit):** **C1 et C2 sont RÉSOLUS.** bcrypt de bout en bout avec `DUMMY_HASH` contre l'attaque temporelle et remontée de coût via `needsRehash` ; secret lu par `configService`, avec `issuer`/`audience` exigés à la vérification.
 - **Future repo ownership:** `excubia-server` (primary). Clients depend on the JWT shape only; that goes into `packages/shared-types/auth.ts` in Phase 3 if needed.
 
@@ -169,7 +170,7 @@ l'isolation et les droits de toute la plateforme.
 
 - **Purpose:** Bump unattended repair orders to higher-level responders on a configurable cadence. Decide *who* gets notified *when*.
 - **Ownership:** server.
-- **Files involved:** `src/escalation/` — now **split into eight services**, not one: `escalation.service.ts` (554 LOC, rule CRUD + matching + triggering), `escalation-delivery.service.ts`, `escalation-cron.service.ts`, `escalation-coverage.service.ts`, `downtime-alerts.service.ts` (D8), `reinforcement.service.ts` (D7), `planned-stops.service.ts` (D9), plus the controller.
+- **Files involved:** `src/escalation/` — now **split into seven services**, not one: `escalation.service.ts` (rule CRUD + matching + triggering), `escalation-delivery.service.ts`, `escalation-cron.service.ts`, `escalation-coverage.service.ts`, `reinforcement.service.ts` (D7), `planned-stops.service.ts` (D9), plus the controller.
   - schema: `EscalationRule` (now carrying **`machineId`**), `EscalationLevel`, `EscalationLevelUser`, `EscalationNotification`
 - **Rule matching — eight tiers,** most specific first: `machineId` → zone+brand+type → zone+brand → zone+type → zone → brand → priority → `isDefault`. Tiers 1–7 all filter on `machineId: null`, otherwise a machine rule could be re-selected by a weaker criterion. Always bounded by `companyId`, written explicitly because the MQTT gateway calls this outside request context.
 - **Delivery is real.** The `console.log` placeholder is gone; `escalation-delivery.service.ts` sends, deduplicating recipients per user before dispatch. Push itself stays inert until device registration lands (`PushService.tokensFor()` returns `[]`).
@@ -199,8 +200,8 @@ l'isolation et les droits de toute la plateforme.
 - **Ownership:** server — **module `src/downtime/` dédié depuis 2026-09. L'extraction prévue en Phase 4 est faite.**
 - **Files involved:**
   - `src/downtime/` — contrôleur + service, 3 routes : `GET /downtime/summary`, `/downtime/spans`, `/downtime/machines/:id/current`
-  - `src/escalation/downtime-alerts.service.ts` — le volet alertes, resté côté escalade
-  - schema: `DowntimeAlert`, `DowntimeThreshold`, et **`MachineStateSpan`** (voir D23)
+  - ~~`src/escalation/downtime-alerts.service.ts`~~ — retiré avec `DowntimeAlert` / `DowntimeThreshold`, modèles morts (EXCUBIA-47, migration `20260926160000_drop_dead_downtime_models`)
+  - schema: **`MachineStateSpan`** (voir D23)
   - (avant : `src/escalation/escalation.service.ts:174-231`, ~57 lignes)
 - **Dependencies:** D3 Machines, D5 Repair Order, D9 Planned Stops (`isPlannedStop()` suppresses the alert when scheduled).
 - **Coupling level:** **Medium**.
@@ -259,7 +260,7 @@ l'isolation et les droits de toute la plateforme.
 - **Ownership:** server.
 - **Files involved:**
   - `src/mqtt-gateway/events.gateway.ts` — Socket.IO server; 7 emit methods + `join:zone` subscribe
-  - `src/notifications/notifications.service.ts` — **empty placeholder** (`@Injectable() class NotificationsService {}`)
+  - ~~`src/notifications/`~~ — empty placeholder module removed (EXCUBIA-31); real delivery lives in `events.gateway.ts` (WS) and `validation/push.service.ts` (push)
   - schema: `EscalationNotification` is the only persistent notification log; only written by D6
   - dashboard + mobile: `socket.on(...)` blocks consume the events
 - **Dependencies:** every domain that emits real-time updates (D3, D4, D5, D6, D10).
@@ -348,6 +349,7 @@ l'isolation et les droits de toute la plateforme.
 - **Dependencies:** D3 Machines.
 - **Coupling level:** **Low** — minimal surface.
 - **Complexity level:** **Low**.
+- **Cache (2026-09-30) :** le bloc base de `GET /analytics/health` est en cache 10 s par portée ; voir [performance-and-scaling.md](./performance-and-scaling.md).
 - **Known issues:** No code currently reads or writes `Setting` rows (a future-use table). Health-endpoint logic lives in analytics.service rather than a dedicated module.
 - **Future repo ownership:** `excubia-server` (storage + API), `excubia-edge` (heartbeat publisher). Heartbeat payload shape in `packages/shared-types/sensor-payloads.ts` Phase 3.
 

@@ -3,6 +3,8 @@ import visionFixture from '../../test/fixtures/vision.json';
 import sensorsFixture from '../../test/fixtures/sensors.json';
 import enrollmentFixture from '../../test/fixtures/enrollment.json';
 import {
+  COMPANY_TOKEN_HEADER,
+  ENROLL_SECRET_HEADER,
   buildEnrollRequest,
   buildHeartbeat,
   buildSensorPayload,
@@ -136,6 +138,13 @@ describe('contrat device', () => {
       // Envoyer un matricule vide ferait repondre 400 « matricule inconnu ».
       expect(buildEnrollRequest({ name: 'a', jetsonIp: '1', sensors: [] })).not.toHaveProperty('matricule');
       expect(buildEnrollRequest({ matricule: 'm', name: 'a', jetsonIp: '1', sensors: [] })).toHaveProperty('matricule', 'm');
+    });
+
+    it('les en-tetes et la reponse suivent le contrat serveur', () => {
+      expect(ENROLL_SECRET_HEADER).toBe(enrollmentFixture._header);
+      expect(COMPANY_TOKEN_HEADER).toBe(enrollmentFixture._companyTokenHeader);
+      expect(enrollmentFixture.responseShape.status).toBe('DETECTED');
+      expect(enrollmentFixture.responseShape.pairingCode).toBeTruthy();
     });
   });
 });

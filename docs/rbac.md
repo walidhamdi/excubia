@@ -217,6 +217,13 @@ réel, le narrowing technicien de `machines.findAll` et
 | `ASSIGNED_ONLY` | `TECHNICIAN` |
 | `COMPANY` (rôle custom) | `SUPERVISOR` — même portée qu'un admin usine, sans en porter le nom |
 
+**Corollaire : un compte sans `roleId` n'a aucune permission**, quel que soit
+son enum. Il se connecte, puis tout lui est refusé. La migration
+`20260804140000_rbac_roles` a rattaché les comptes existants à cette date. Le
+seed pose `roleId` sur ceux qu'il crée depuis le 2026-09-22 (même règle : le
+slug est l'enum en minuscules), et seulement s'il est vide. Avant cette
+correction, sur une base neuve, les trois comptes du seed étaient sans rôle.
+
 **Expand / contract.** La colonne est conservée en M1 : elle est l'ancre de
 retour arrière — revenir coûte un `git revert`, pas une restauration de dump. Sa
 suppression sera une **M2 distincte**, une fois le lot vérifié en conditions

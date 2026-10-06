@@ -34,17 +34,21 @@ partagé et résout `mosquitto` par nom de service — d'où `MQTT_HOST=mosquitt
 en conteneur, une IP seulement sur du matériel réel.
 
 Variables : `EDGE_HOST/PORT`, `MQTT_HOST`, `MOSQUITTO_PORT`, `BACKEND_PORT`,
-`EDGE_CORS_ALLOWED_ORIGINS`, `EDGE_LOG_LEVEL`. Voir `.env.example`.
+`DEVICE_ENROLLMENT_SECRET`, `EDGE_CORS_ALLOWED_ORIGINS`, `EDGE_LOG_LEVEL`.
+Voir `.env.example`.
 
-## Écart connu avec le serveur
+## Enrôlement
 
-**L'enrôlement échoue.** L'edge appelle `POST /machines/register` **sans** le
-secret d'enrôlement ; le serveur exige `x-enrollment-secret` depuis le lot
-multi-tenant et répond **401**. Le code de l'edge est en retard sur le contrat.
+L'edge s'enrôle par `POST /jetsons/enroll` avec l'en-tête
+`x-enrollment-secret`, comme [`apps/jetson-simulator`](../jetson-simulator/README.md).
+Le secret vient de `DEVICE_ENROLLMENT_SECRET`, qui doit valoir celui du
+serveur. **Sans cette variable, l'edge refuse d'enrôler** et le journalise ;
+un secret faux donne un 401 du serveur, remonté tel quel à la page de
+configuration.
 
-C'est la raison pour laquelle la démonstration utilise
-[`apps/jetson-simulator`](../jetson-simulator/README.md), qui parle le contrat
-courant et ne demande aucun matériel.
+Corps envoyé : `name`, `jetsonIp`, `sensors`, et `matricule` dès qu'Excubia en
+a attribué un. Le `matricule` de la réponse est conservé dans `config.json`
+(`machine_id`) : c'est lui qui nomme le topic heartbeat.
 
 ## Déploiement sur un boîtier réel
 

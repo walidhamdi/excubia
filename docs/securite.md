@@ -349,7 +349,7 @@ vaut la valeur historique `excubia-secret-key-2026`.
 | MQTT (identifiants, ACL) | **hors périmètre** — lot edge, comme convenu |
 | Cookie httpOnly pour le dashboard | non retenu : ouvrirait le CSRF, imposerait CORS + `credentials`, casserait le handshake socket.io cross-origin, et laisserait le mobile en Bearer — deux flux d'auth à maintenir. À rouvrir comme lot dédié. |
 | Persistance du jeton sur mobile | l'app n'a aucune dépendance de stockage ; la session vit en mémoire. Rien à voler au repos, reconnexion à chaque démarrage à froid. |
-| `DELETE /repair-orders/:id` et `/tickets/:id` | **existent encore**. Aucun front ne les appelle. Leur retrait était la question ② du lot RBAC v2, restée sans réponse. |
+| `DELETE /repair-orders/:id` et `/tickets/:id` | **retirés** avec le lot RBAC v2 (voir `rbac.md` §1). `validation-coverage.spec.ts` échoue s'ils réapparaissent. |
 | Révocation immédiate d'un compte sur socket ouvert | prend effet à la prochaine expiration d'access token (≤ 15 min) — même borne que l'HTTP. |
 
 ---

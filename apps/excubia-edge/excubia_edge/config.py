@@ -38,6 +38,9 @@ MQTT_KEEPALIVE = int(os.getenv("MQTT_KEEPALIVE", "5"))
 # ---- Backend (NestJS server) ----------------------------------------------
 BACKEND_PORT = int(os.getenv("BACKEND_PORT", "3001"))
 BACKEND_TIMEOUT = int(os.getenv("BACKEND_TIMEOUT", "2"))
+# Secret plateforme exige par Excubia a l'enrolement (en-tete
+# `x-enrollment-secret`). Meme nom de variable que cote serveur.
+DEVICE_ENROLLMENT_SECRET = os.getenv("DEVICE_ENROLLMENT_SECRET", "")
 
 # ---- CORS -----------------------------------------------------------------
 # Comma-separated list. Default keeps the legacy "allow all" so dev is unchanged.

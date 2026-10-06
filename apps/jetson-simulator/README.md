@@ -45,10 +45,16 @@ npm start                     # → http://localhost:4200
 2. **Ajoutez des capteurs** — `current`, `vibration`, `tower`, `vision`, ou un
    type libre. Les profils par défaut sont calés **sous** les seuils d'Excubia :
    un capteur neuf est nominal et ne déclenche rien.
-3. **Démarrez** — le boîtier s'enrôle, puis publie. Il apparaît dans la flotte
-   Excubia en `UNALLOCATED`, en ligne.
-4. **Côté Excubia** — allouez-le à une société, puis liez-le à une machine. La
-   télémétrie se met à router vers cette machine.
+3. **Démarrez** — le boîtier s'enrôle, puis publie. Deux cas :
+   - **Jeton société renseigné** (copié depuis Excubia › Boîtiers › Enrôlement
+     automatique) : il rejoint directement cette société, `AVAILABLE`.
+   - **Jeton vide** : il est seulement *détecté* et la table affiche son
+     **code d'appairage** (`XXXX-XXXX`).
+4. **Côté Excubia** — sur la machine, onglet Boîtier : choisissez le boîtier
+   disponible (cas jeton) ou saisissez le code d'appairage (cas sans jeton) —
+   l'admin de la société suffit, pas besoin du super-admin. La télémétrie se
+   met à router vers cette machine. Le super-admin peut toujours adopter un
+   détecté depuis la flotte, comme avant.
 5. **Injectez une anomalie** — `spike`, `drift` ou `dropout`, à chaud depuis
    l'UI. L'escalade se déclenche.
 

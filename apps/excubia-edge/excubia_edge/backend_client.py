@@ -10,7 +10,9 @@ from typing import Any, Dict, Optional
 
 import requests
 
+from . import config
 from .config import BACKEND_PORT, BACKEND_TIMEOUT
+from .logger import logger
 
 
 class BackendClient:
@@ -48,8 +50,14 @@ class BackendClient:
         payload: Dict[str, Any],
         timeout: Optional[int] = None,
     ) -> requests.Response:
+        # Lu a l'appel (pas a l'import) pour que les tests puissent le changer.
+        secret = config.DEVICE_ENROLLMENT_SECRET
+        if not secret:
+            logger.error("[ENROLE] DEVICE_ENROLLMENT_SECRET absent : Excubia refusera l'enrolement (401)")
+            raise RuntimeError("DEVICE_ENROLLMENT_SECRET non configure sur le boitier")
         return requests.post(
-            f"{self.base_url}/machines/register",
+            f"{self.base_url}/jetsons/enroll",
             json=payload,
+            headers={"x-enrollment-secret": secret},
             timeout=timeout if timeout is not None else self.timeout,
         )

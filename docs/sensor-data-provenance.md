@@ -178,6 +178,16 @@ path runs. Payload shapes match `device-contract.ts:67-115` exactly — note
 `current` must carry **both** `rms` and `value`, because the gateway reads
 `rms` while `datasets/v1/queries/02_events.sql` and the mobile app read `value`.
 
+**All nine sensors are published interleaved by timestamp, not sensor by
+sensor.** This is not cosmetic. A real Jetson emits every sensor it has every
+2 s, so the event stream interleaves; draining one sensor's two hours before
+starting the next produces a database whose recent history is single-sensor.
+That is unfaithful to the device, and it is invisible in any view that reads
+"the latest N events" — the dashboard fetches `/events?limit=50` globally
+(`App.tsx:244`), so one sensor crowds out every other and the charts render
+empty despite the rows existing. Pinned by
+`tests/test_seed_payloads.py::test_schedule_is_ordered_by_time_not_by_sensor`.
+
 `VIBRATION` and `TOWER` have real gateway handlers and receive classified
 states (`NORMAL`, `GREEN`). **The other five fall through to
 `mqtt-gateway.service.ts:131`'s default branch and land with `state='UNKNOWN'`

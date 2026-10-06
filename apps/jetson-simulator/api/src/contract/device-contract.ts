@@ -137,3 +137,18 @@ export const buildEnrollRequest = (input: EnrollRequest) => ({
 
 export const ENROLL_PATH = '/jetsons/enroll';
 export const ENROLL_SECRET_HEADER = 'x-enrollment-secret';
+/** Optionnel : rattache le boitier a la societe qui a remis ce jeton. */
+export const COMPANY_TOKEN_HEADER = 'x-company-token';
+
+/**
+ * Ce que le boitier lit de la reponse d'enrolement.
+ *
+ * `pairingCode` n'est present que pour un boitier DETECTE (ni jeton, ni deja
+ * dans la flotte) : c'est le code que l'admin d'une usine saisit pour le
+ * reclamer et le lier a une machine.
+ */
+export interface EnrollResponse {
+  readonly matricule: string;
+  readonly status: 'DETECTED' | 'UNALLOCATED' | 'AVAILABLE' | 'BOUND';
+  readonly pairingCode?: string | null;
+}

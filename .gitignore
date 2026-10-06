@@ -60,3 +60,6 @@ _ml_demo_backups/
 # Sauvegarde d'un `dist/` devenu root-owned par un build en conteneur.
 # Artefact de compilation : `npm run build` le reconstruit.
 dist.root-owned.bak/
+
+# Claude Code agent worktrees
+.claude/worktrees/

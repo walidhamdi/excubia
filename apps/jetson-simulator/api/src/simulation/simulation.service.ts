@@ -61,6 +61,7 @@ export class SimulationService implements OnModuleDestroy {
         mqttPort: jetson.mqttPort,
         apiUrl: jetson.apiUrl,
         enrollmentSecret: jetson.enrollmentSecret,
+        companyToken: jetson.companyToken,
         heartbeatIntervalMs: jetson.heartbeatIntervalMs,
         seed: jetson.seed,
         sensors: jetson.sensors as unknown as RunnerSensor[],
@@ -181,6 +182,15 @@ export class SimulationService implements OnModuleDestroy {
 
   private status(jetsonId: string) {
     const runner = this.runners.get(jetsonId);
-    return { id: jetsonId, running: !!runner, matricule: runner?.matricule ?? null };
+    return { id: jetsonId, running: !!runner, matricule: runner?.matricule ?? null, ...this.enrollment(jetsonId) };
+  }
+
+  /** Ce qu'Excubia a repondu au dernier enrolement — memoire du runner. */
+  enrollment(jetsonId: string) {
+    const runner = this.runners.get(jetsonId);
+    return {
+      enrollStatus: runner?.enrollStatus ?? null,
+      pairingCode: runner?.pairingCode ?? null,
+    };
   }
 }

@@ -83,9 +83,10 @@ d'horloge de **soustraire** du temps au total, ce qui laisserait un total
 plausible et faux.
 
 > ⚠️ Prisma ne sait déclarer ni index partiel ni `CHECK`. Ils vivent dans le SQL
-> de la migration seul, et **chaque `prisma migrate dev` proposera de les
-> supprimer** — il faut retirer ce `DROP` à la main. Même traitement que
-> `ValidationRequest_open_episode_key`.
+> de la migration seul. Prisma 6.19.2 ne propose plus de les supprimer
+> (vérifié le 2026-09-26, EXCUBIA-48) ; le garde-fou `npm run migrate:check`
+> (inclus dans `npm test` et la CI) échoue si une migration les supprime quand
+> même. Liste : `apps/excubia-server/src/prisma/unmanaged-db-objects.ts`.
 
 **Croissance** : une ligne par transition résolue, ~10 par machine et par jour.
 100 machines sur un an ≈ 380 k lignes, soit **moins d'une semaine d'`Event`**.
@@ -384,7 +385,7 @@ et faisait écrire une **fonction** dans `Machine.status`.
 | **`IDLE` sans signal** | tant que les capteurs ne produisent ni `STANDBY` ni `ORANGE`, l'axe disponibilité reste binaire |
 | **Deux horloges** | le direct écrit avec Node, la reconstitution avec la base. Les populations ne se chevauchent jamais, et une assertion le vérifie |
 | **Pas d'affichage** | `/downtime/spans` a la forme d'un diagramme en bandes ; construire l'image avant que les chiffres soient fiables ne fait que rendre des chiffres faux persuasifs |
-| **`DowntimeThreshold` / `DowntimeAlert`** | toujours morts : aucun writer, aucun endpoint, aucune graine. Y brancher les périodes leur ferait tirer des alertes que personne n'a configurées |
+| ~~`DowntimeThreshold` / `DowntimeAlert`~~ | **retirés** (EXCUBIA-47) : aucun writer, aucune graine, jamais d'alerte écrite. Migration `20260926160000_drop_dead_downtime_models`, qui refuse de tourner si l'une des tables contient une ligne. Une alerte de temps d'arrêt, si on en veut une, se construira sur `MachineStateSpan` |
 | **Pas de TRS** | il manque performance et qualité. On livre la disponibilité, et on l'appelle disponibilité |
 
 Voir aussi : [sensors-and-faults.md](sensors-and-faults.md) ·

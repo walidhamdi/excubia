@@ -32,9 +32,9 @@
     "interval": "half-open [start, start+60)",
     "no_interpolation": true
   },
-  "alert_quantile": 0.99,
-  "threshold": 0.6958360836359508,
-  "threshold_note": "p99 of TRAIN scores, locked before eval was scored. Derived from synthetic data - recompute on real SHADOW windows and ship as a new model_version before trusting it in production.",
+  "alert_quantile": 0.999,
+  "threshold": 0.7059966853865126,
+  "threshold_note": "p99.9 of TRAIN scores (EXCUBIA-25, was p99 = 0.6958360836359508 at ship: 44.4 -> 7.6 false alarms/machine/day, BearingWear 98% -> 96%, same artifact). Quantiles read off the same train scores, never eval. Derived from synthetic data - recompute on real SHADOW windows and ship as a new model_version before trusting it in production.",
   "train_machines": [
     "KO-WH-01",
     "MA-SK-01"
@@ -60,7 +60,7 @@
     "stuck_sensor_flat_3.5A_120s": "0/50 episodes (0%). NOT DETECTED, and not detectable by this model: a flat 3.5 A sits mid-band for a magnitude detector. Needs a separate flatline/liveness check - see flatline_rule_measured below.",
     "false_alarms_on_clean_held_out": "window-level FPR 1.01% (arithmetic: the threshold is a train p99), but 44.4 distinct false-alarm clusters per machine per day at this cut. That is the operational number.",
     "accuracy_deliberately_absent": "No accuracy figure is reported. On this eval mix accuracy is ~94% dominated by true negatives, and a detector that alerted on nothing would score about the same. Use episode recall and false alarms per day.",
-    "operating_point_note": "Shipped at p99. Measured alternative: p99.9 (threshold 0.705997) gives 7.6 false alarms/day instead of 44.4, while OverCurrent stays at 100% and BearingWear moves 98% -> 96%. Recommended for any deployment judged on alert budget."
+    "operating_point_note": "Shipped at p99, moved to p99.9 by EXCUBIA-25 (figures below are at p99). Measured alternative: p99.9 (threshold 0.705997) gives 7.6 false alarms/day instead of 44.4, while OverCurrent stays at 100% and BearingWear moves 98% -> 96%. Recommended for any deployment judged on alert budget."
   },
   "flatline_rule_measured": {
     "rule": "(mean > 1.0) & (std < 0.10)",

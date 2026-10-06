@@ -1,6 +1,7 @@
 # Base de connaissances
 
-Une fiche par **code erreur**, qui s'enrichit à chaque intervention. C'est la
+Une fiche par **code erreur et par machine** (type + marque), qui s'enrichit à
+chaque intervention. C'est la
 mémoire des pannes de l'usine.
 
 ## Modèle — `KnowledgeBase`
@@ -12,7 +13,7 @@ mémoire des pannes de l'usine.
 | `title`, `machineType`, `brand` | identification |
 | `symptoms[]`, `causes[]`, `solutions[]`, `partsNeeded[]` | le contenu, saisi par un admin |
 | `avgRepairTime`, `skillRequired` | aide à la planification |
-| `occurrences` | compteur (voir Limites) |
+| `occurrences` | nombre de pannes **résolues** avec ce code sur ce type de machine |
 | `validatedBy`, `lastValidatedAt` | qui a validé le contenu |
 
 ## Cycle de vie d'une fiche
@@ -25,6 +26,23 @@ mémoire des pannes de l'usine.
 3. **La panne suivante en profite** — `KnowledgeBaseHintProvider` accroche la
    solution connue à la description de l'ordre créé automatiquement :
    `« … | Solution connue: resserrer le guide-fil »`.
+
+## Quelle fiche pour quelle panne (EXCUBIA-46)
+
+Règle unique, dans `src/knowledge/knowledge-card-key.ts`, partagée par la
+lecture (`KnowledgeBaseHintProvider`) et l'écriture (`KnowledgeBaseRecorder`) :
+
+1. même **société**, même **code**, même **type** et même **marque** ;
+2. à défaut, une fiche **générique** de la société (saisie sans type ni marque) ;
+3. sinon aucune — le recorder crée alors une fiche propre à cette machine.
+
+La société est filtrée explicitement : la passerelle MQTT tourne hors requête,
+sur un Prisma que rien ne scope. Avant ce correctif, la solution d'une autre
+société pouvait être accrochée à un ordre.
+
+`occurrences` n'avance **qu'à la résolution**, une fois par ordre.
+`fetchHint` est une lecture pure. Les compteurs antérieurs au correctif sont
+gonflés (jusqu'à ×2) et n'ont pas été recalculés.
 
 ## Scoping — une base par société
 
@@ -49,12 +67,9 @@ suppression, aucune colonne modifiée.
 
 ## Limites connues (non corrigées)
 
-- `occurrences` est incrémenté **à chaque lecture** par `fetchHint`, et une
-  seconde fois à la résolution. Il mesure donc « combien de fois la fiche a été
-  consultée », pas « combien de fois la panne est arrivée ».
-- `recordResolution` et `fetchHint` cherchent par `errorCode` **seul**, sans
-  filtrer `machineType` / `brand` : deux machines différentes partageant un code
-  partageraient la même fiche.
+- Les fiches créées **avant** EXCUBIA-46 ont été dédupliquées par code seul :
+  une même fiche peut avoir compté les pannes de plusieurs types de machine.
+  Elles restent rattachées au type/marque de la première machine résolue.
 - Aucun index vectoriel / RAG n'existe dans le projet. L'analytics
   conversationnelle est un stub explicite (`answered: false`) — rien à scoper
   de ce côté aujourd'hui.
